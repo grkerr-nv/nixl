@@ -165,6 +165,11 @@ public:
         return engine_->checkXfer(handle);
     }
 
+    void
+    cancelXfer(nixlBackendReqH *handle) const override {
+        engine_->cancelXfer(handle);
+    }
+
     nixl_status_t
     releaseReqH(nixlBackendReqH *handle) const override {
         if (const auto status = injectedStatus(backend_method_t::RELEASE_REQ_H, std::nullopt)) {
@@ -297,7 +302,8 @@ private:
             for (const auto capability : {nixl_backend_capability_t::REMOTE,
                                           nixl_backend_capability_t::LOCAL,
                                           nixl_backend_capability_t::NOTIF,
-                                          nixl_backend_capability_t::TRACE_CONTEXT}) {
+                                          nixl_backend_capability_t::TRACE_CONTEXT,
+                                          nixl_backend_capability_t::XFER_CANCEL}) {
                 if (engine->supportsCapability(capability)) {
                     capabilities = capabilities | capability;
                 }

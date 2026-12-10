@@ -101,7 +101,6 @@ TEST_F(ForwardingEngineTest, ForwardsCapabilities) {
     auto engine = makeEngine();
     EXPECT_CALL(*engine, supportsRemote()).WillOnce(Return(false));
     EXPECT_CALL(*engine, supportsLocal()).WillOnce(Return(true));
-    EXPECT_CALL(*engine, supportsNotif()).WillOnce(Return(false));
     EXPECT_CALL(*engine, getSupportedMems()).WillOnce(Return(nixl_mem_list_t{DRAM_SEG, VRAM_SEG}));
     forwardingEngine wrapper(&params, std::move(engine));
     nixlBackendEngine &base = wrapper;
@@ -113,13 +112,14 @@ TEST_F(ForwardingEngineTest, ForwardsCapabilities) {
 }
 
 TEST_F(ForwardingEngineTest, PreservesCapabilityFlagsThroughBasePointer) {
-    const auto capabilities =
-        nixl_backend_capability_t::REMOTE | nixl_backend_capability_t::TRACE_CONTEXT;
+    const auto capabilities = nixl_backend_capability_t::REMOTE |
+        nixl_backend_capability_t::TRACE_CONTEXT | nixl_backend_capability_t::XFER_CANCEL;
     engine_ptr_t engine(new Mock(&params, capabilities), engineDeleter::forOwnedEngine());
     forwardingEngine wrapper(&params, std::move(engine));
     const nixlBackendEngine &base = wrapper;
     EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::REMOTE));
     EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::TRACE_CONTEXT));
+    EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::XFER_CANCEL));
     EXPECT_FALSE(base.supportsCapability(nixl_backend_capability_t::LOCAL));
     EXPECT_FALSE(base.supportsCapability(nixl_backend_capability_t::NOTIF));
 }
@@ -275,6 +275,7 @@ TEST_F(ForwardingEngineTest, PreservesTransferHandlesAndOptionalArguments) {
                 postXfer(Ref(operation), Ref(local), Ref(remote), Ref(peer), preparedHandle, &args))
         .WillOnce(DoAll(SetArgReferee<4>(&posted), Return(status)));
     EXPECT_CALL(*engine, checkXfer(&posted)).WillOnce(Return(status));
+    EXPECT_CALL(*engine, cancelXfer(&posted));
     EXPECT_CALL(*engine, releaseReqH(&posted)).WillOnce(Return(status));
     forwardingEngine wrapper(&params, std::move(engine));
     const nixlBackendEngine &base = wrapper;
@@ -283,6 +284,7 @@ TEST_F(ForwardingEngineTest, PreservesTransferHandlesAndOptionalArguments) {
     EXPECT_EQ(base.postXfer(operation, local, remote, peer, handle, &args), status);
     EXPECT_EQ(handle, &posted);
     EXPECT_EQ(base.checkXfer(handle), status);
+    base.cancelXfer(handle);
     EXPECT_EQ(base.releaseReqH(handle), status);
 }
 
