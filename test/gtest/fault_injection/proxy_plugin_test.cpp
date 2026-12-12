@@ -23,6 +23,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <dlfcn.h>
 #include <filesystem>
@@ -240,6 +241,31 @@ TEST_F(proxyPluginTest, SharesInjectionCountsAcrossEnginesAndFinalization) {
     first.reset();
     second.reset();
     EXPECT_EQ(events_.back(), fixture_event_t::FINALIZE);
+}
+
+TEST_F(proxyPluginTest, DelaysBeforeForwardingAndPreservesBackendResult) {
+    writeConfig("[fault_injection]\nschema_version = 1\nexperiment_id = 'delay-test'\n"
+                "real_plugin_path = '" +
+                std::string(LOADER_FIXTURE_PATH) +
+                "'\n[[fault_injection.rules]]\nid = 'slow-info'\nmethod = 'getConnInfo'\n"
+                "inject_on_occurrence = 1\ndelay_ms = 10\n");
+    auto *plugin = initialize();
+    ASSERT_NE(plugin, nullptr);
+    auto engine = std::unique_ptr<nixlBackendEngine, void (*)(nixlBackendEngine *)>(
+        plugin->create_engine(&params_), plugin->destroy_engine);
+    ASSERT_NE(engine, nullptr);
+    ASSERT_NE(genuine_, nullptr);
+    using steady_t = std::chrono::steady_clock;
+    steady_t::time_point start;
+    std::string info;
+    EXPECT_CALL(*genuine_, getConnInfo(Ref(info))).WillOnce([&](std::string &output) {
+        EXPECT_GE(steady_t::now() - start, std::chrono::milliseconds(10));
+        output = "fixture connection";
+        return NIXL_SUCCESS;
+    });
+    start = steady_t::now();
+    EXPECT_EQ(engine->getConnInfo(info), NIXL_SUCCESS);
+    EXPECT_EQ(info, "fixture connection");
 }
 
 TEST_F(proxyPluginTest, KeepsIdentityReadableAfterFinalization) {

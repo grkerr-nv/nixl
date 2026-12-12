@@ -128,11 +128,14 @@ Startup emits one `event=nixl_fault_config` record per proxy, carrying the
 by one `event=nixl_fault_rule` record per configured rule, which repeats its
 configuration keys, such as `inject_on_occurrence` and `count`. Each injection
 emits `event=nixl_fault_injection` with the `rule_id`, `method`, `operation`,
-`occurrence` and `status`; `occurrence` is the number of the matching call that
-fired. When a rule samples, the config record also logs `seed`, which replays
-the same occurrences when configured. `event=nixl_fault_double_claim` is a
-warning that one call matched two rules and only one status was returned, which
-means the run is not measuring what the configuration describes.
+`occurrence` and either `status` or `delay_ms`. The occurrence identifies the
+matching call that fired. For a delay, the proxy logs the injection when the
+delay starts and `event=nixl_fault_delay_end` when the backend returns. Both
+records carry the same `rule_id` and `occurrence`. The latter also includes
+`backend_status`. When a rule samples, the config record logs `seed`, which
+replays the same occurrences when configured. `event=nixl_fault_double_claim`
+warns that one call matched two rules and only one action ran, which means
+the run is not measuring what the configuration describes.
 
 The image also mirrors these records to a file. `NIXL_LOG_FILE` is set to
 `/var/log/nixl/nixl-fault-%h-%p.log`, where `%h` is the container's hostname and

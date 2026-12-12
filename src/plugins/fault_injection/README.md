@@ -98,19 +98,30 @@ call first, so the resource is released while the caller still sees the
 failure. A non-error status on those suppresses the call as usual, which is
 how to inject cleanup that was claimed but never performed.
 Engines share one evaluator per initialized plugin lifetime. Creating another
-engine does not restart the counts. Injection leaves output arguments unchanged
-and fabricates no metadata, memory views, or request handles. Because it cannot
-write one, the parser rejects `NIXL_SUCCESS` and `NIXL_IN_PROG` for the methods
-that owe the caller an output argument; see [the status vocabulary](fault_config.md).
+engine does not restart the counts. Status injection leaves output arguments
+unchanged and fabricates no metadata, memory views, or request handles. Because
+it cannot write one, the parser rejects `NIXL_SUCCESS` and `NIXL_IN_PROG` for
+methods that owe the caller an output argument. See [the status vocabulary](fault_config.md).
+
+To delay the first write, replace the `status` line with `delay_ms = 250`.
+The same repetition settings apply. For example, add `probability = 0.25` to
+give each write a 25% chance of a delay. For each selected write, the proxy
+blocks the calling thread for at least 250 ms before invoking `postXfer`
+and passes through the backend's status and outputs. Core holds the
+agent lock across some backend calls, so in a thread-safe agent a delay there
+also stalls other agent threads; see [delay rules](fault_config.md#delay-rules).
 
 Set `NIXL_LOG_LEVEL=INFO` before starting the process to capture configuration,
 rule, and injection records. `NIXL_LOG_FILE` can also mirror them to a file.
 Each record carries `experiment_id` and `config_digest`. Rule records repeat
 each rule under its configuration keys: `rule_id`, `method`, the configured
-`operation`, `inject_on_occurrence`, `count` or `probability`, and `status`.
-Injection records carry `rule_id`, `method`, the actual `operation`, the matching
-call number that fired as
-`occurrence`, and `status`; join them to rule records on `rule_id`. When a rule
+`operation`, `inject_on_occurrence`, `count` or `probability`, and either
+`status` or `delay_ms`.
+Injection records carry `rule_id`,
+`method`, the actual `operation`, the matching call number that fired as
+`occurrence`, and either `status` or `delay_ms`. Join them to rule records on
+`rule_id`. A delay logs an injection at the start and `event=nixl_fault_delay_end`
+with the same fields plus `backend_status` when the backend returns. When a rule
 samples, the configuration record adds `seed`; set it in the configuration to
 replay the sampled occurrences. String values are quoted and escaped. The digest
 is an Abseil CRC32C checksum of the original TOML bytes for run correlation, not
@@ -160,7 +171,7 @@ helper for the fault-injection proxy. It forwards every current
 memory-view overloads.
 
 See [fault configuration](fault_config.md) for the parsed configuration and
-status-rule schema used by the proxy, and [plugin loading](plugin_loader.md)
+rule schema used by the proxy, and [plugin loading](plugin_loader.md)
 for loading a genuine backend by path.
 
 ## Ownership and use
