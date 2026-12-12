@@ -48,7 +48,7 @@ status_methods = Counter(re.findall(r"\bvirtual\s+nixl_status_t\s+(\w+)\s*\(", b
 injected_methods = Counter(
     re.findall(
         r"\bnixl_status_t\s+(\w+)\s*\([^;{}]*\)[^;{}]*?\boverride\s*"
-        r"\{\s*if\s*\(const\s+auto\s+status\s*=\s*injectedStatus\(",
+        r"\{\s*return\s+forward(?:Cleanup)?\(",
         forwarder,
     )
 )
@@ -65,12 +65,16 @@ carries_body = re.search(r"\bcarriesOperation\s*\([^)]*\)\s*\{(.*?)\}", config, 
 if carries_body is None:
     sys.exit("Cannot find carriesOperation(); update the interface check.")
 carries = set(re.findall(r"\bbackend_method_t::(\w+)", carries_body.group(1)))
-call_sites = len(re.findall(r"\binjectedStatus\(\s*backend_method_t::", forwarder))
+call_sites = len(re.findall(r"\bforward(?:Cleanup)?\(\s*backend_method_t::", forwarder))
+# forwardCleanup() always passes std::nullopt; forward() takes the operation second.
 injections = re.findall(
-    r"\binjectedStatus\(\s*backend_method_t::(\w+)\s*,\s*([^()]*?)\s*\)",
+    r"\bforward\(\s*backend_method_t::(\w+)\s*,\s*([^,()]*?)\s*,",
     forwarder,
     flags=re.S,
-)
+) + [
+    (method, "std::nullopt")
+    for method in re.findall(r"\bforwardCleanup\(\s*backend_method_t::(\w+)\s*,", forwarder)
+]
 # Fail closed if a call site stops looking like the two plain arguments parsed here.
 if not carries or not call_sites or len(injections) != call_sites:
     sys.exit("Cannot read every injection call site; update the interface check.")

@@ -18,7 +18,7 @@ limitations under the License.
 # Fault configuration
 
 `fault_config.h` provides `nixl::fault::faultConfig`, an owning, validated snapshot
-of the schema-version-1 status-rule configuration. `rule_evaluator.h` provides
+of the schema-version-1 fault-rule configuration. `rule_evaluator.h` provides
 `nixl::fault::ruleEvaluator`, which applies those rules to backend calls.
 
 ## API
@@ -53,7 +53,7 @@ validated rules and their runtime counters:
 ```cpp
 nixl::fault::ruleEvaluator evaluator(config);
 const auto *rule = evaluator.evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
-// nullptr means forward; otherwise rule->status is the configured result to inject.
+// nullptr means forward. Otherwise rule->action holds the status or delay.
 ```
 
 Pass the operation the backend call carried, or `std::nullopt` for the methods
@@ -103,7 +103,11 @@ control characters, which would corrupt error messages and logs.
 checks existence and plugin validity.
 
 `rules` may be omitted or `[]` for an inert configuration. Each rule requires a
-unique `id`, `method`, a positive `inject_on_occurrence`, and `status`.
+unique `id`, a `method`, a positive `inject_on_occurrence`, and exactly one of
+`status` or `delay_ms`.
+
+To delay the first write in the example, replace the `status` line with
+`delay_ms = 250`. See [delay rules](#delay-rules).
 
 Omitting `operation` makes a rule count both reads and writes. Replace the rule
 in the example above with:
@@ -122,7 +126,8 @@ followed by a write selects it on the write.
 ### Repeated faults
 
 `inject_on_occurrence` is the first eligible matching call. The default rule
-fires once. To repeat it, add one of the following settings to the rule.
+fires once. The same settings apply to `status` and `delay_ms`. To repeat
+either action, add one of the following settings to the rule.
 
 | Setting | Effect with `inject_on_occurrence = 2` |
 | --- | --- |
@@ -183,9 +188,9 @@ keys at the document, section, or rule level.
 The two non-error statuses are rejected for methods whose success contract writes
 an output argument: `registerMem`, `prepXfer`, `postXfer`, `prepMemView`,
 `getPublicData`, `getConnInfo`, `loadRemoteMD`, `loadLocalMD`, `queryMem`, and
-`estimateXferCost`. Injection suppresses the genuine call and never writes an
-output argument, so `NIXL_SUCCESS` there would hand core a handle, pointer, or
-value no backend produced. On `registerMem` that is a null or stale
+`estimateXferCost`. Status injection suppresses the genuine call and never
+writes an output argument, so `NIXL_SUCCESS` there would hand core a handle,
+pointer, or value no backend produced. On `registerMem` that is a null or stale
 `nixlBackendMD*` that the genuine backend later dereferences or frees twice.
 Those methods take error statuses only; the remaining nine take all 14.
 
@@ -193,6 +198,29 @@ Those methods take error statuses only; the remaining nine take all 14.
 clears that list before each call. An untouched list is an accurate "no
 notifications" result, which makes `getNotifs` with `NIXL_SUCCESS` the way to
 inject silently dropped notifications.
+
+### Delay rules
+
+`delay_ms` accepts an integer from 1 through 4294967295 milliseconds and works on
+every supported method. The proxy pauses the calling thread for at least that
+long, then invokes the genuine backend once. The caller receives the
+backend's status and output arguments, so the status restrictions above do not
+apply. The injection record is logged when the delay starts, and an
+`event=nixl_fault_delay_end` record with the backend's `backend_status` is
+logged when the call returns. Match each start to its completion by `rule_id`
+and `occurrence` within the process, even if calls finish out of order.
+
+A delay cannot be interrupted. Shutdown waits for delayed calls to finish.
+A rule cannot both delay a call and fail it.
+
+Core holds the agent lock across some backend calls. In an agent created with
+`NIXL_THREAD_SYNC_STRICT` or `NIXL_THREAD_SYNC_RW`, a delay there also stalls
+other agent threads, including the listener thread, as a slow genuine backend
+would. Core holds the lock exclusively around the registration, connection,
+metadata, and `getNotifs` methods, and shared around `prepXfer`,
+`estimateXferCost`, and `genNotif`. `postXfer`, `checkXfer`, `releaseReqH`,
+`queryMem`, and `prepMemView` run without it. Python agents default to
+`NIXL_THREAD_SYNC_NONE` unless the listener thread is enabled.
 
 ## Errors
 
@@ -203,11 +231,11 @@ read, and prepends the path to schema and TOML errors.
 
 ## Scope and validation
 
-This component represents status rules only. Request-handle corruption fields
+This component supports status and delay rules. Request-handle corruption fields
 are rejected until their schema is defined.
 
 The proxy evaluates these rules before each status-returning backend call. When
-a rule fires, it logs the injection and returns that status without invoking the
+a status rule fires, it logs the injection and returns that status without invoking the
 genuine backend. For `releaseReqH`, this preserves the request so core can retry
 after a release error. A rule that keeps failing `releaseReqH` leaves the
 genuine request unreleased, as a backend that never releases it would.

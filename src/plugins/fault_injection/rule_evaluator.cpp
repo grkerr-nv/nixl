@@ -123,8 +123,8 @@ ruleEvaluator::evaluate(backend_method_t method,
     // One call decrements every counter that matches it, and grouping those decrements is what
     // this lock is for. Each decrement is atomic on its own, but two concurrent calls can
     // interleave so that one counter ranks them A then B while another ranks them B then A.
-    // The call that comes first on both then claims two rules, and only one status can be
-    // returned, so the other rule's counter reaches zero without its status ever reaching a
+    // The call that comes first on both then claims two rules, and only one action can be
+    // applied, so the other rule's counter reaches zero without its action ever reaching a
     // caller. For one-shot rules that fault is gone: the run quietly injects one fault fewer
     // than the configuration asked for, with nothing to show it happened.
     std::unique_lock lock(orderingMutex_, std::defer_lock);
@@ -168,7 +168,7 @@ ruleEvaluator::evaluate(backend_method_t method,
                           << std::quoted(firing->id)
                           << " kept_rule_id=" << std::quoted(rule_state.rule.id)
                           << " method=" << methodName(method)
-                          << " - one call claimed two rules and only one status is returned";
+                          << " - one call claimed two rules and only one action is applied";
             }
             assert(firing == nullptr);
             firing = &rule;
