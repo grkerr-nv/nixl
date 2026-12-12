@@ -95,17 +95,26 @@ failure. A non-error status on those suppresses the call as usual, which is
 how to inject cleanup that was claimed but never performed. The rule is then
 spent; later calls forward normally. Engines share one evaluator per
 initialized plugin lifetime, so creating another engine does not restart the
-counts. Injection leaves output arguments unchanged and fabricates no
+counts. Status injection leaves output arguments unchanged and fabricates no
 metadata, memory views, or request handles. Because it cannot write one, the
 parser rejects `NIXL_SUCCESS` and `NIXL_IN_PROG` for the methods that owe the
 caller an output argument; see [the status vocabulary](fault_config.md).
 
+To delay the first write, replace the `status` line with `delay_ms = 250`.
+The proxy blocks the calling thread for at least 250 ms before invoking
+`postXfer` and passes through the backend's status and outputs. Core holds the
+agent lock across some backend calls, so in a thread-safe agent a delay there
+also stalls other agent threads; see [delay rules](fault_config.md#delay-rules).
+
 Set `NIXL_LOG_LEVEL=INFO` before starting the process to capture configuration,
 rule, and injection records. `NIXL_LOG_FILE` can also mirror them to a file.
 Each record carries `experiment_id` and `config_digest`; injection records add
-`rule_id`, `method`, the actual `operation`, `occurrence`, and `status`. String
-values are quoted and escaped. The digest is an Abseil CRC32C checksum of the
-original TOML bytes for run correlation, not a cryptographic integrity check.
+`rule_id`, `method`, the actual `operation`, `occurrence`, and either `status`
+or `delay_ms`. A delay is logged when it starts; an `event=nixl_fault_delay_end`
+record with the same fields plus `backend_status` follows when the backend
+returns. String values are quoted and
+escaped. The digest is an Abseil CRC32C checksum of the original TOML bytes for
+run correlation, not a cryptographic integrity check.
 
 The proxy reads configuration once per initialized lifetime. Matching calls to
 `nixl_plugin_init` and `nixl_plugin_fini` share that state. Genuine engines retain
@@ -151,7 +160,7 @@ helper for the fault-injection proxy. It forwards every current
 memory-view overloads.
 
 See [fault configuration](fault_config.md) for the parsed configuration and
-status-rule schema used by the proxy, and [plugin loading](plugin_loader.md)
+rule schema used by the proxy, and [plugin loading](plugin_loader.md)
 for loading a genuine backend by path.
 
 ## Ownership and use

@@ -73,7 +73,7 @@ status = "NIXL_ERR_BACKEND"
     const auto *rule = evaluator.evaluate(backend_method_t::POST_XFER, NIXL_WRITE);
     ASSERT_NE(rule, nullptr);
     EXPECT_EQ(rule->id, "second-write");
-    EXPECT_EQ(rule->status, NIXL_ERR_BACKEND);
+    EXPECT_EQ(std::get<nixl_status_t>(rule->action), NIXL_ERR_BACKEND);
     EXPECT_EQ(evaluator.evaluate(backend_method_t::POST_XFER, NIXL_WRITE), nullptr);
 }
 
@@ -119,7 +119,7 @@ status = "NIXL_ERR_REMOTE_DISCONNECT"
     const auto *rule = first.evaluate(backend_method_t::CONNECT, std::nullopt);
     ASSERT_NE(rule, nullptr);
     EXPECT_EQ(rule->id, "first");
-    EXPECT_EQ(rule->status, NIXL_SUCCESS);
+    EXPECT_EQ(std::get<nixl_status_t>(rule->action), NIXL_SUCCESS);
     EXPECT_EQ(first.evaluate(backend_method_t::CONNECT, std::nullopt), nullptr);
     rule = first.evaluate(backend_method_t::CONNECT, std::nullopt);
     ASSERT_NE(rule, nullptr);

@@ -19,6 +19,8 @@
 #include "common/nixl_log.h"
 
 #include <iomanip>
+#include <sstream>
+#include <thread>
 #include <utility>
 
 namespace nixl::fault {
@@ -28,13 +30,23 @@ faultRuntime::faultRuntime(faultConfig config) : config_(std::move(config)), eva
 void
 faultRuntime::logRule(const char *event,
                       const faultRule &rule,
-                      std::optional<nixl_xfer_op_t> operation) const {
+                      std::optional<nixl_xfer_op_t> operation,
+                      std::optional<nixl_status_t> backend_status) const {
+    std::ostringstream action;
+    if (const auto *delay = std::get_if<std::chrono::milliseconds>(&rule.action)) {
+        action << "delay_ms=" << delay->count();
+    } else {
+        action << "status=" << statusName(std::get<nixl_status_t>(rule.action));
+    }
+    if (backend_status) {
+        action << " backend_status=" << statusName(*backend_status);
+    }
     NIXL_INFO << "event=" << event << " experiment_id=" << std::quoted(config_.getExperimentId())
               << " config_digest=" << config_.getDigest() << " rule_id=" << std::quoted(rule.id)
               << " method=" << methodName(rule.method) << " operation="
               << (operation ? operationName(*operation) :
                               (carriesOperation(rule.method) ? "any" : "none"))
-              << " occurrence=" << rule.injectOnOccurrence << " status=" << statusName(rule.status);
+              << " occurrence=" << rule.injectOnOccurrence << ' ' << action.str();
 }
 
 void
@@ -49,14 +61,25 @@ faultRuntime::logConfiguration() const {
     }
 }
 
-std::optional<nixl_status_t>
+faultOutcome
 faultRuntime::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation) {
     const auto *rule = evaluator_.evaluate(method, operation);
     if (!rule) {
-        return std::nullopt;
+        return {};
     }
     logRule("nixl_fault_injection", *rule, operation);
-    return rule->status;
+    if (const auto *delay = std::get_if<std::chrono::milliseconds>(&rule->action)) {
+        std::this_thread::sleep_for(*delay);
+        return {std::nullopt, rule};
+    }
+    return {std::get<nixl_status_t>(rule->action), nullptr};
+}
+
+void
+faultRuntime::logDelayEnd(const faultRule &rule,
+                          std::optional<nixl_xfer_op_t> operation,
+                          nixl_status_t backend_status) const {
+    logRule("nixl_fault_delay_end", rule, operation, backend_status);
 }
 
 } // namespace nixl::fault
