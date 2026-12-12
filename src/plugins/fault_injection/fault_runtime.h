@@ -22,6 +22,15 @@
 
 namespace nixl::fault {
 
+/** What the proxy must do with one evaluated call. */
+struct faultOutcome {
+    /** Status to return in place of the backend call; nullopt forwards the call. */
+    std::optional<nixl_status_t> status;
+    /** The delay rule that slept before forwarding, if any. */
+    const faultRule *delayRule = nullptr;
+    uint64_t occurrence = 0;
+};
+
 /** One configuration and evaluator per loaded proxy, retained by every engine. */
 class faultRuntime {
 public:
@@ -32,11 +41,16 @@ public:
         return config_;
     }
 
-    /** Select one injected result and log an nixl_fault_injection record, or return
-     * nullopt to forward normally.
-     */
-    [[nodiscard]] std::optional<nixl_status_t>
+    /** Apply the selected action: sleep for a delay, or return the status to inject. */
+    [[nodiscard]] faultOutcome
     evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation);
+
+    /** Record that a delayed call reached the backend and what the backend returned. */
+    void
+    logDelayEnd(const faultRule &rule,
+                uint64_t occurrence,
+                std::optional<nixl_xfer_op_t> operation,
+                nixl_status_t backend_status) const;
 
     /** Log the nixl_fault_config record and one nixl_fault_rule record per rule. */
     void
