@@ -127,9 +127,11 @@ Startup emits one `event=nixl_fault_config` record per proxy, carrying the
 `experiment_id`, `config_digest`, `real_plugin_path` and `rule_count`, followed
 by one `event=nixl_fault_rule` record per configured rule. A rule that fires
 emits `event=nixl_fault_injection` with the `rule_id`, `method`, `operation`,
-`occurrence` and `status`; `occurrence` echoes the rule's `inject_on_occurrence`
-rather than counting calls. `event=nixl_fault_double_claim` is a warning that one
-call matched two rules and only one status was returned, which means the run is
+`occurrence`, and either `status` or `delay_ms`; `occurrence` echoes the rule's
+`inject_on_occurrence` rather than counting calls. A delay record is written
+when the delay starts, and an `event=nixl_fault_delay_end` record carrying the
+backend's `backend_status` follows when the delayed call returns. `event=nixl_fault_double_claim` is a warning that one
+call matched two rules and only one action was applied, which means the run is
 not measuring what the configuration describes.
 
 The image also mirrors these records to a file. `NIXL_LOG_FILE` is set to

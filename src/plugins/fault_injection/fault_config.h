@@ -20,11 +20,13 @@
 
 #include "nixl_types.h"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace nixl::fault {
@@ -95,7 +97,7 @@ struct faultRule {
     backend_method_t method{};
     std::optional<nixl_xfer_op_t> operation;
     uint64_t injectOnOccurrence{};
-    nixl_status_t status{};
+    std::variant<nixl_status_t, std::chrono::milliseconds> action;
 };
 
 /** Owns a validated configuration snapshot.

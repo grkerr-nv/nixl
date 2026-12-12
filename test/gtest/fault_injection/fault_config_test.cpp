@@ -75,13 +75,13 @@ status = "NIXL_ERR_REMOTE_DISCONNECT"
     EXPECT_EQ(first.method, backend_method_t::POST_XFER);
     EXPECT_EQ(first.operation, NIXL_WRITE);
     EXPECT_EQ(first.injectOnOccurrence, 1U);
-    EXPECT_EQ(first.status, NIXL_ERR_BACKEND);
+    EXPECT_EQ(std::get<nixl_status_t>(first.action), NIXL_ERR_BACKEND);
     const auto &second = config.getRules()[1];
     EXPECT_EQ(second.id, "fail-check");
     EXPECT_EQ(second.method, backend_method_t::CHECK_XFER);
     EXPECT_FALSE(second.operation.has_value());
     EXPECT_EQ(second.injectOnOccurrence, std::numeric_limits<int64_t>::max());
-    EXPECT_EQ(second.status, NIXL_ERR_REMOTE_DISCONNECT);
+    EXPECT_EQ(std::get<nixl_status_t>(second.action), NIXL_ERR_REMOTE_DISCONNECT);
 }
 
 TEST(faultConfigTest, FingerprintsExactConfigurationBytes) {
@@ -126,7 +126,7 @@ status = ")" +
             std::string(name) + "\"\n";
         const auto config = faultConfig::parse(text);
         ASSERT_EQ(config.getRules().size(), 1U);
-        EXPECT_EQ(config.getRules()[0].status, status);
+        EXPECT_EQ(std::get<nixl_status_t>(config.getRules()[0].action), status);
         EXPECT_EQ(config.getRules()[0].method, backend_method_t::CONNECT);
     }
 }
@@ -173,6 +173,16 @@ TEST(faultConfigTest, RejectsInvalidRuleFieldsWithRuleIndex) {
         text.replace(text.find(original), original.size(), replacement);
         const auto field = original.substr(0, original.find(' '));
         expectInvalid(text, "fault_injection.rules[0]." + std::string(field));
+    }
+}
+
+TEST(faultConfigTest, RequiresOneStatusOrPositiveDelay) {
+    const auto base =
+        std::string(config_text) + std::string(rule_text.substr(0, rule_text.find("status =")));
+    expectInvalid(base, "specify exactly one");
+    expectInvalid(base + "status = 'NIXL_ERR_BACKEND'\ndelay_ms = 1", "specify exactly one");
+    for (const auto value : {"0", "-1", "1.5", "'10'", "4294967296"}) {
+        expectInvalid(base + "delay_ms = " + value, "fault_injection.rules[0].delay_ms");
     }
 }
 

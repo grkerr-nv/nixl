@@ -515,7 +515,16 @@ id = 'quoted "rule"'
 method = "postXfer"
 inject_on_occurrence = 1
 status = "NIXL_ERR_BACKEND"
+[[fault_injection.rules]]
+id = "slow-check"
+method = "checkXfer"
+inject_on_occurrence = 1
+delay_ms = 1
 )");
+    auto engine = makeEngine();
+    nixlBackendReqH posted;
+    EXPECT_CALL(*engine, checkXfer(&posted)).WillOnce(Return(NIXL_IN_PROG));
+    forwardingEngine wrapper(&params, std::move(engine), runtime);
     const auto previous_min = absl::MinLogLevel();
     const auto previous_stderr = absl::StderrThreshold();
     absl::SetMinLogLevel(absl::LogSeverityAtLeast::kInfo);
@@ -524,16 +533,27 @@ status = "NIXL_ERR_BACKEND"
     runtime->logConfiguration();
     const auto first = runtime->evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
     const auto second = runtime->evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
+    const auto delayed = wrapper.checkXfer(&posted);
     const auto log = testing::internal::GetCapturedStderr();
     absl::SetMinLogLevel(previous_min);
     absl::SetStderrThreshold(previous_stderr);
-    EXPECT_EQ(first, NIXL_ERR_BACKEND);
-    EXPECT_FALSE(second);
+    EXPECT_EQ(first.status, NIXL_ERR_BACKEND);
+    EXPECT_FALSE(second.status);
+    EXPECT_EQ(delayed, NIXL_IN_PROG);
     EXPECT_NE(log.find("event=nixl_fault_config"), std::string::npos);
     EXPECT_NE(log.find("event=nixl_fault_rule"), std::string::npos);
     const auto injection = log.find("event=nixl_fault_injection");
     ASSERT_NE(injection, std::string::npos);
-    EXPECT_EQ(log.find("event=nixl_fault_injection", injection + 1), std::string::npos);
+    const auto delay_injection = log.find("event=nixl_fault_injection", injection + 1);
+    ASSERT_NE(delay_injection, std::string::npos);
+    EXPECT_EQ(log.find("event=nixl_fault_injection", delay_injection + 1), std::string::npos);
+    const std::string delay_fields = "method=checkXfer operation=none occurrence=1 delay_ms=1";
+    EXPECT_LT(log.find(delay_fields), injection);
+    EXPECT_NE(log.find(delay_fields, delay_injection), std::string::npos);
+    const auto delay_end = log.find("event=nixl_fault_delay_end", delay_injection);
+    ASSERT_NE(delay_end, std::string::npos);
+    EXPECT_NE(log.find(delay_fields + " backend_status=NIXL_IN_PROG", delay_end),
+              std::string::npos);
     EXPECT_NE(log.find("experiment_id=\"injection-test\"", injection), std::string::npos);
     EXPECT_NE(log.find("config_digest=" + runtime->getConfig().getDigest(), injection),
               std::string::npos);
