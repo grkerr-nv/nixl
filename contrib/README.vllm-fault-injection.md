@@ -125,12 +125,13 @@ docker logs <container> 2>&1 | grep 'event=nixl_fault_'
 
 Startup emits one `event=nixl_fault_config` record per proxy, carrying the
 `experiment_id`, `config_digest`, `real_plugin_path` and `rule_count`, followed
-by one `event=nixl_fault_rule` record per configured rule. A rule that fires
+by one `event=nixl_fault_rule` record per configured rule. Each injection
 emits `event=nixl_fault_injection` with the `rule_id`, `method`, `operation`,
-`occurrence` and `status`; `occurrence` echoes the rule's `inject_on_occurrence`
-rather than counting calls. `event=nixl_fault_double_claim` is a warning that one
-call matched two rules and only one status was returned, which means the run is
-not measuring what the configuration describes.
+`occurrence` and `status`; `occurrence` is the number of the matching call that
+fired. When a rule samples, the config record also logs `seed`, which replays
+the same occurrences when configured. `event=nixl_fault_double_claim` is a
+warning that one call matched two rules and only one status was returned, which
+means the run is not measuring what the configuration describes.
 
 The image also mirrors these records to a file. `NIXL_LOG_FILE` is set to
 `/var/log/nixl/nixl-fault-%h-%p.log`, where `%h` is the container's hostname and
@@ -199,6 +200,8 @@ tell the two sides apart in a shared log directory. That is what most
 single-fault experiments want.
 
 The rule fails the first matching read submitted by each initialized proxy.
+To fail more reads, add `count`, `match_all_calls` or `probability`; see
+[repeated faults](../src/plugins/fault_injection/fault_config.md#repeated-faults).
 Choose `NIXL_WRITE` if the tested connector uses writes. A successful request
 alone does not prove the rule fired; the `event=nixl_fault_injection` record is
 the proof. Each worker counts independently.
