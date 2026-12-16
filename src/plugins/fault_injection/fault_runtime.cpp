@@ -18,9 +18,9 @@
 #include "fault_runtime.h"
 #include "common/nixl_log.h"
 
+#include <array>
+#include <charconv>
 #include <iomanip>
-#include <limits>
-#include <sstream>
 #include <utility>
 
 namespace nixl::fault {
@@ -35,10 +35,11 @@ faultRuntime::logRule(const faultRule &rule,
     std::string repetition;
     if (!occurrence) {
         if (rule.probability) {
-            std::ostringstream value;
-            value << " probability=" << std::setprecision(std::numeric_limits<double>::max_digits10)
-                  << *rule.probability;
-            repetition = value.str();
+            // The shortest round-trip form logs 0.1 as configured, not 0.10000000000000001.
+            std::array<char, 32> value{};
+            const auto written =
+                std::to_chars(value.data(), value.data() + value.size(), *rule.probability);
+            repetition = " probability=" + std::string(value.data(), written.ptr);
         } else if (rule.count > 1) {
             repetition = " count=" + std::to_string(rule.count);
         }
