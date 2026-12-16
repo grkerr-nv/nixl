@@ -98,10 +98,10 @@ call first, so the resource is released while the caller still sees the
 failure. A non-error status on those suppresses the call as usual, which is
 how to inject cleanup that was claimed but never performed.
 Engines share one evaluator per initialized plugin lifetime. Creating another
-engine does not restart the counts. Injection leaves output arguments unchanged and fabricates no
-metadata, memory views, or request handles. Because it cannot write one, the
-parser rejects `NIXL_SUCCESS` and `NIXL_IN_PROG` for the methods that owe the
-caller an output argument; see [the status vocabulary](fault_config.md).
+engine does not restart the counts. Injection leaves output arguments unchanged
+and fabricates no metadata, memory views, or request handles. Because it cannot
+write one, the parser rejects `NIXL_SUCCESS` and `NIXL_IN_PROG` for the methods
+that owe the caller an output argument; see [the status vocabulary](fault_config.md).
 
 Set `NIXL_LOG_LEVEL=INFO` before starting the process to capture configuration,
 rule, and injection records. `NIXL_LOG_FILE` can also mirror them to a file.
@@ -226,9 +226,11 @@ statistical non-perturbation requirement.
 
 That measurement has to separate an armed run from a spent one: while two rules can
 count the same calls, every such call takes a mutex, and an unlocked check skips it
-once those rules are spent. Methods with a fractional probability rule also take
-the mutex for random sampling. Other methods with independent selectors use
-only atomic counters.
+once those rules are spent. Probability and `match_all_calls` rules are never
+spent, so when one shares calls with another rule, its method takes the mutex
+for the whole run. Methods with a fractional
+probability rule also take the mutex for random sampling. Other methods with
+independent selectors use only atomic counters.
 
 ## Validation
 
