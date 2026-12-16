@@ -185,6 +185,17 @@ TEST(faultConfigTest, RejectsUnknownKeysAndDuplicateRuleIds) {
                   "fault_injection.rules[1].id: duplicate rule ID");
 }
 
+TEST(faultConfigTest, MatchAllCallsIsShorthandForProbabilityOne) {
+    const auto base = std::string(config_text) + std::string(rule_text);
+    const auto enabled = base + "match_all_calls = true\n";
+    EXPECT_EQ(faultConfig::parse(enabled).getRules().front().probability, 1.0);
+    EXPECT_FALSE(
+        faultConfig::parse(base + "match_all_calls = false").getRules().front().probability);
+    expectInvalid(base + "match_all_calls = 1", "rules[0].match_all_calls");
+    expectInvalid(enabled + "count = 1", "cannot be combined");
+    expectInvalid(enabled + "probability = 0.5", "cannot be combined");
+}
+
 TEST(faultConfigTest, RejectsInvalidRepetition) {
     const auto base = std::string(config_text) + std::string(rule_text);
     expectInvalid(base + "count = 0", "rules[0].count");

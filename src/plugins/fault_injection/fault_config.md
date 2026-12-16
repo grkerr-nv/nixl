@@ -126,12 +126,16 @@ fires once. To repeat it, add one of the following settings to the rule.
 | Setting | Effect with `inject_on_occurrence = 2` |
 | --- | --- |
 | `count = 3` | Inject on calls 2, 3, and 4, then stop. |
-| `probability = 1.0` | Inject on every call from call 2 onward. |
+| `match_all_calls = true` or `probability = 1.0` | Inject on every call from call 2 onward. |
 | `probability = 0.25` | Give each call from call 2 onward an independent 25% chance of injection. |
 
 `count` must be a positive integer. `probability` must be a number greater than
-zero and at most one. A rule cannot set both. Sampling continues after a miss
-or a hit. Each evaluator seeds its generator at initialization when needed.
+zero and at most one. Sampling continues after a miss or a hit. Each evaluator
+seeds its generator at initialization when needed.
+
+`match_all_calls = true` sets `probability` to 1.0. Set `inject_on_occurrence = 1`
+to start on the first matching call. Use only one of `count`, `probability`, or
+`match_all_calls = true`. Setting `match_all_calls = false` has no effect.
 
 ### Overlap checks
 

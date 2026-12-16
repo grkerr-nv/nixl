@@ -88,7 +88,7 @@ status = "NIXL_ERR_BACKEND"
 ```
 
 By default, the rule fires once. Add `count = 3` to fail the first three writes,
-`probability = 1.0` to fail every write, or `probability = 0.25` to fail each
+`match_all_calls = true` to fail every write, or `probability = 0.25` to fail each
 write with a 25% chance. See [repeated faults](fault_config.md#repeated-faults).
 
 The selected call returns the configured status without invoking the genuine
