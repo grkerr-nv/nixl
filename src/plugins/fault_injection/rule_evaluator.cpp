@@ -32,12 +32,14 @@
 namespace nixl::fault {
 namespace {
 
-    // Keep drawn seeds within TOML's integer range so a logged seed can be configured.
+    // std::random_device gives 32 bits per call. Join two calls into 64 bits, then clear the
+    // sign bit so a logged seed is a valid TOML integer and can be configured to replay a run.
     uint64_t
     drawSeed() {
         std::random_device device;
-        const uint64_t high = device();
-        return ((high << 32) | device()) &
+        // Widen before shifting: shifting a 32-bit value by 32 is undefined.
+        const uint64_t upper_bits = device();
+        return ((upper_bits << 32) | device()) &
             static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
     }
 
