@@ -22,6 +22,7 @@
 #include <absl/crc/crc32c.h>
 #include <toml++/toml.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iomanip>
 #include <initializer_list>
@@ -166,8 +167,13 @@ namespace {
 
     faultRule
     parseRule(const tableScope &fields) {
-        fields.rejectUnknownKeysAndThrow(
-            {"id", "method", "operation", "inject_on_occurrence", "status"});
+        fields.rejectUnknownKeysAndThrow({"id",
+                                          "method",
+                                          "operation",
+                                          "inject_on_occurrence",
+                                          "count",
+                                          "probability",
+                                          "status"});
         faultRule rule;
         rule.id = fields.requiredString("id");
         rule.method = fields.requiredSymbol("method", methods);
@@ -181,6 +187,15 @@ namespace {
                                       "fabricate one; this method takes error statuses only");
         }
         rule.injectOnOccurrence = fields.positiveInteger("inject_on_occurrence");
+        if (fields.contains("count")) {
+            rule.count = fields.positiveInteger("count");
+        }
+        if (fields.contains("probability")) {
+            if (fields.contains("count")) {
+                fields.rejectAndThrow("probability", "cannot be combined with count");
+            }
+            rule.probability = fields.probability("probability");
+        }
         if (fields.contains("operation")) {
             if (!carriesOperation(rule.method)) {
                 fields.rejectAndThrow("operation", "method has no transfer operation argument");
@@ -190,7 +205,7 @@ namespace {
         return rule;
     }
 
-    // Two rules collide when they can count the same call. Equal selectors always do. A
+    // Two rules collide when they can fire on the same call. Equal selectors count together. A
     // rule that omits the operation counts both directions, so its occurrence can land on
     // a directional rule's earlier one even though the two numbers differ. Returns why,
     // or an empty string when the rules are independent.
@@ -200,7 +215,8 @@ namespace {
             return {};
         }
         if (rule.operation == earlier.operation) {
-            if (rule.injectOnOccurrence != earlier.injectOnOccurrence) {
+            if (rule.lastOccurrence() < earlier.injectOnOccurrence ||
+                earlier.lastOccurrence() < rule.injectOnOccurrence) {
                 return {};
             }
             return "same method, operation and occurrence";
@@ -212,12 +228,13 @@ namespace {
         // Exactly one of the two omits the operation.
         const faultRule &wildcard = rule.operation ? earlier : rule;
         const faultRule &directional = rule.operation ? rule : earlier;
-        if (wildcard.injectOnOccurrence < directional.injectOnOccurrence) {
+        if (wildcard.lastOccurrence() < directional.injectOnOccurrence) {
             return {};
         }
         return "the rule without an operation counts both directions, so its occurrence " +
-            std::to_string(wildcard.injectOnOccurrence) + " can be occurrence " +
-            std::to_string(directional.injectOnOccurrence) + " of the directional rule";
+            std::to_string(std::max(wildcard.injectOnOccurrence, directional.injectOnOccurrence)) +
+            " can be occurrence " + std::to_string(directional.injectOnOccurrence) +
+            " of the directional rule";
     }
 
     std::vector<faultRule>

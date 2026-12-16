@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -32,11 +33,11 @@ namespace nixl::fault {
 /** Owns validated rules and independent occurrence counters.
  *
  * Construct exactly one per loaded proxy plugin, beside the genuine plugin it wraps, and
- * hand backend engines a reference to it. The one-shot guarantee is a property of this
+ * hand backend engines a reference to it. The one-shot guarantee for default rules belongs to this
  * object: a second evaluator over the same configuration restarts every count, so an
- * evaluator per engine would inject each rule once per engine instead of once per run.
+ * evaluator per engine would start each rule once per engine instead of once per run.
  *
- * Concurrent calls share those counters; each rule fires at most once.
+ * Concurrent calls share those counters; each occurrence belongs to one caller.
  */
 class ruleEvaluator {
 public:
@@ -57,10 +58,13 @@ public:
      * missing operation silently matches no rule.
      * Every matching rule advances, including when another rule fires on this call, so an
      * occurrence counts calls made rather than calls the genuine backend ran.
+     * On injection, occurrence receives the matching call number if supplied.
      * The returned rule is immutable and remains valid until this evaluator is destroyed.
      */
     [[nodiscard]] const faultRule *
-    evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation);
+    evaluate(backend_method_t method,
+             std::optional<nixl_xfer_op_t> operation,
+             uint64_t *occurrence = nullptr);
 
 private:
     struct ruleState {
@@ -75,7 +79,7 @@ private:
               remaining(other.remaining.load(std::memory_order_relaxed)) {}
 
         faultRule rule;
-        // Counts down to zero once; the thread that claims the last decrement fires.
+        // Counts down from the last eligible occurrence. Zero means spent.
         std::atomic<uint64_t> remaining;
     };
 
@@ -87,6 +91,8 @@ private:
     // mutex ever becomes a performance bottleneck, use an std::array<std::mutex, N>
     // indexed by method instead.
     std::mutex orderingMutex_;
+    // Only fractional probabilities need a generator. The ordering mutex protects it.
+    std::optional<std::minstd_rand> random_;
 };
 
 } // namespace nixl::fault

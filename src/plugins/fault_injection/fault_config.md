@@ -66,17 +66,18 @@ advance them, and all matching rules advance even when another rule fires on the
 same call. An occurrence therefore counts the calls the caller made, not the calls
 the genuine backend ran: with two rules over the same calls, the earlier rule's
 injection still advances the later rule, which can reach its occurrence before the
-backend has run that many. Concurrent calls are safe: exactly one caller takes a rule to its
-configured occurrence and receives it. Returned rule pointers remain valid until
+backend has run that many. Each occurrence belongs to one caller, even under
+contention. Pass a `uint64_t *` as the optional third argument to retrieve the
+actual occurrence when a rule fires. Returned rule pointers remain valid until
 the evaluator is destroyed.
 
 Rules whose selectors overlap advance together, so every counter agrees on the
-order of concurrent calls. Independent selectors retain atomic one-shot counters.
+order of concurrent calls. Fractional probabilities use the same mutex to protect
+the random number generator.
 
 Counters live in the evaluator, so a second evaluator over the same configuration
 restarts them. The proxy constructs one per loaded plugin and shares it with every
-backend engine; one per engine would inject each rule once per engine instead of
-once per run.
+backend engine. Creating a new engine leaves the counters unchanged.
 
 ## Schema
 
@@ -117,23 +118,36 @@ status = "NIXL_ERR_BACKEND"
 The evaluator selects this rule on the second `postXfer` call. For example, a read
 followed by a write selects it on the write.
 
-The parser rejects rules that could fire on the same call. Two rules on the same
-method are accepted when they name different directions, when they name the same
-direction, or both omit it, with different occurrences, or when the rule omitting
-`operation` has the lower occurrence.
+### Repeated faults
 
-That last case is asymmetric. A rule without an `operation` counts both
-directions, so its occurrence can arrive at a directional rule's earlier one: a
-read then a write is occurrence 2 for an any-direction rule and occurrence 1 for
-a write-only rule. An any-direction rule at occurrence 1 beside a write-only rule
-at occurrence 2 is accepted; swap the numbers and it is rejected, in whichever
-order they are declared. The check cannot know the workload, so it also rejects
-pairs that a write-only run would never bring together.
+`inject_on_occurrence` is the first eligible matching call. The default rule
+fires once. To repeat it, add one of the following settings to the rule.
 
-Each rule targets exactly one occurrence. Schema version 1 cannot express
-repeated, counted, or probabilistic injection, or selectors beyond `method` and
-`operation`. A later schema may add them as optional rule keys, which this parser
-rejects as unknown today.
+| Setting | Effect with `inject_on_occurrence = 2` |
+| --- | --- |
+| `count = 3` | Inject on calls 2, 3, and 4, then stop. |
+| `probability = 1.0` | Inject on every call from call 2 onward. |
+| `probability = 0.25` | Give each call from call 2 onward an independent 25% chance of injection. |
+
+`count` must be a positive integer. `probability` must be a number greater than
+zero and at most one. A rule cannot set both. Sampling continues after a miss
+or a hit. Each evaluator seeds its generator at initialization when needed.
+
+### Overlap checks
+
+The parser rejects any pair of rules that could fire on the same call, regardless
+of declaration order. Different methods or opposite directions are independent.
+For identical selectors, the firing ranges must be disjoint. Calls 1–5 and 6–10
+are valid. A probability rule covers every occurrence from its start onward
+because any of those calls could trigger it.
+
+A rule without `operation` counts both directions. Its last eligible call must
+come before the first eligible call of a directional rule on the same method.
+For example, a read followed by a write is call 2 overall and write 1. The
+parser rejects rules targeting those two occurrences even if a particular run
+would contain only writes.
+
+### Methods and statuses
 
 `method` names a status-returning `nixlBackendEngine` virtual method:
 

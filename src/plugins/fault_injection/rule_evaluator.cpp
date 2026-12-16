@@ -28,8 +28,7 @@ namespace nixl::fault {
 namespace {
 
     // Decrement unless the counter already reached zero, and report the value it held
-    // beforehand. Only the caller that sees 1 took the counter to zero, so only that caller
-    // fires the rule.
+    // beforehand. Only the caller that sees 1 takes the final eligible occurrence.
     uint64_t
     claimOccurrence(std::atomic<uint64_t> &remaining) {
         uint64_t current = remaining.load(std::memory_order_relaxed);
@@ -67,18 +66,23 @@ ruleEvaluator::ruleEvaluator(const faultConfig &config) {
                     (!existing_state.rule.operation || !rule.operation ||
                      existing_state.rule.operation == rule.operation);
             });
-        // Record each affected method once; its counters must agree on concurrent call order.
-        if (shares_matching_calls &&
+        if (rule.samples() && !random_) {
+            random_.emplace(std::random_device{}());
+        }
+        // Record each affected method once. Order shared counters and random draws together.
+        if ((shares_matching_calls || rule.samples()) &&
             std::find(serializedMethods_.begin(), serializedMethods_.end(), rule.method) ==
                 serializedMethods_.end()) {
             serializedMethods_.push_back(rule.method);
         }
-        rules_.emplace_back(rule, rule.injectOnOccurrence);
+        rules_.emplace_back(rule, rule.lastOccurrence());
     }
 }
 
 const faultRule *
-ruleEvaluator::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation) {
+ruleEvaluator::evaluate(backend_method_t method,
+                        std::optional<nixl_xfer_op_t> operation,
+                        uint64_t *occurrence) {
     // A method and operation that disagree match no directional rule, so those rules never
     // fire and the run still looks clean. The parser holds rule definitions to the same
     // pairing, so only a forwarder call site can break it.
@@ -89,7 +93,7 @@ ruleEvaluator::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> o
     // interleave so that one counter ranks them A then B while another ranks them B then A.
     // The call that comes first on both then claims two rules, and only one status can be
     // returned, so the other rule's counter reaches zero without its status ever reaching a
-    // caller. These rules are one-shot, so it is gone: the run quietly injects one fault fewer
+    // caller. For one-shot rules that fault is gone: the run quietly injects one fault fewer
     // than the configuration asked for, with nothing to show it happened.
     std::unique_lock lock(orderingMutex_, std::defer_lock);
     if (std::find(serializedMethods_.begin(), serializedMethods_.end(), method) !=
@@ -111,11 +115,20 @@ ruleEvaluator::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> o
         if (!matchesCall(rule_state.rule, method, operation)) {
             continue;
         }
-        if (claimOccurrence(rule_state.remaining) == 1) {
+        const auto remaining = claimOccurrence(rule_state.remaining);
+        if (remaining == 0) {
+            continue;
+        }
+        const auto &rule = rule_state.rule;
+        const auto current = rule.lastOccurrence() - remaining + 1;
+        if (current >= rule.injectOnOccurrence) {
+            if (rule.samples() && !std::bernoulli_distribution(*rule.probability)(*random_)) {
+                continue;
+            }
             // The parser rejects rules that can fire on the same call, so at most one
-            // reaches zero here. A future selector that overlapReason does not know about
-            // would break that, and the rule left behind is already spent, so it never
-            // fires at all. Say so before taking the later one, because release builds
+            // claims this call. A future selector that overlapReason does not know about
+            // would break that, and the first rule would lose this occurrence forever.
+            // Say so before taking the later one, because release builds
             // define NDEBUG and lose the assert that would otherwise stop here.
             if (firing != nullptr) {
                 NIXL_WARN << "event=nixl_fault_double_claim dropped_rule_id="
@@ -125,7 +138,10 @@ ruleEvaluator::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> o
                           << " - one call claimed two rules and only one status is returned";
             }
             assert(firing == nullptr);
-            firing = &rule_state.rule;
+            firing = &rule;
+            if (occurrence) {
+                *occurrence = current;
+            }
         }
     }
     return firing;

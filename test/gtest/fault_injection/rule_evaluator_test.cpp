@@ -77,6 +77,46 @@ status = "NIXL_ERR_BACKEND"
     EXPECT_EQ(evaluator.evaluate(backend_method_t::POST_XFER, NIXL_WRITE), nullptr);
 }
 
+TEST(ruleEvaluatorTest, FiresAdjacentRangesAndSamplesTheOtherDirection) {
+    ruleEvaluator evaluator(makeConfig(R"([[fault_injection.rules]]
+id = "burst"
+method = "postXfer"
+operation = "NIXL_READ"
+inject_on_occurrence = 2
+count = 2
+status = "NIXL_ERR_BACKEND"
+[[fault_injection.rules]]
+id = "sustained"
+method = "postXfer"
+operation = "NIXL_READ"
+inject_on_occurrence = 4
+probability = 1.0
+status = "NIXL_ERR_CANCELED"
+[[fault_injection.rules]]
+id = "intermittent"
+method = "postXfer"
+operation = "NIXL_WRITE"
+inject_on_occurrence = 1
+probability = 0.5
+status = "NIXL_ERR_BACKEND"
+)"));
+    constexpr auto method = backend_method_t::POST_XFER;
+    EXPECT_EQ(evaluator.evaluate(method, NIXL_READ), nullptr);
+    unsigned injections = 0;
+    for (unsigned i = 0; i < 256; ++i) {
+        if (evaluator.evaluate(method, NIXL_WRITE)) {
+            ++injections;
+        }
+    }
+    EXPECT_GT(injections, 1U);
+    EXPECT_LT(injections, 256U);
+    for (const auto *id : {"burst", "burst", "sustained", "sustained"}) {
+        const auto *rule = evaluator.evaluate(method, NIXL_READ);
+        ASSERT_NE(rule, nullptr);
+        EXPECT_EQ(rule->id, id);
+    }
+}
+
 TEST(ruleEvaluatorTest, CountsCallsMadeRatherThanCallsForwarded) {
     ruleEvaluator evaluator(makeConfig(R"([[fault_injection.rules]]
 id = "first-write"
@@ -159,10 +199,10 @@ status = "NIXL_ERR_BACKEND"
     EXPECT_EQ(rule->id, "second-write");
 }
 
-TEST(ruleEvaluatorTest, ConcurrentMatchingCallsFireEachRuleExactlyOnce) {
+TEST(ruleEvaluatorTest, ConcurrentMatchingCallsRespectInjectionCounts) {
     // Eight threads share one evaluator and make 256 calls per method. Check that
-    // connect occurrence 17 and disconnect occurrence 31 each select a rule exactly
-    // once under contention, and that later calls leave both rules spent.
+    // connect occurrence 17 fires once and disconnect occurrences 31 through 50
+    // fire exactly twenty times under contention, leaving both rules spent.
     constexpr int thread_count = 8;
     constexpr int calls_per_method_per_thread = 32;
     ruleEvaluator evaluator(makeConfig(R"([[fault_injection.rules]]
@@ -174,6 +214,7 @@ status = "NIXL_ERR_BACKEND"
 id = "thirty-first-disconnect"
 method = "disconnect"
 inject_on_occurrence = 31
+count = 20
 status = "NIXL_ERR_REMOTE_DISCONNECT"
 )"));
     std::atomic<unsigned> connections{0}, disconnections{0};
@@ -197,7 +238,7 @@ status = "NIXL_ERR_REMOTE_DISCONNECT"
         worker.join();
     }
     EXPECT_EQ(connections.load(), 1U);
-    EXPECT_EQ(disconnections.load(), 1U);
+    EXPECT_EQ(disconnections.load(), 20U);
     EXPECT_EQ(evaluator.evaluate(backend_method_t::CONNECT, std::nullopt), nullptr);
     EXPECT_EQ(evaluator.evaluate(backend_method_t::DISCONNECT, std::nullopt), nullptr);
 }

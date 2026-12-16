@@ -87,15 +87,18 @@ inject_on_occurrence = 1
 status = "NIXL_ERR_BACKEND"
 ```
 
+By default, the rule fires once. Add `count = 3` to fail the first three writes,
+`probability = 1.0` to fail every write, or `probability = 0.25` to fail each
+write with a 25% chance. See [repeated faults](fault_config.md#repeated-faults).
+
 The selected call returns the configured status without invoking the genuine
 backend. The cleanup methods are the exception: an injected error on
 `deregisterMem`, `disconnect`, `unloadMD`, or `releaseReqH` runs the genuine
 call first, so the resource is released while the caller still sees the
 failure. A non-error status on those suppresses the call as usual, which is
-how to inject cleanup that was claimed but never performed. The rule is then
-spent; later calls forward normally. Engines share one evaluator per
-initialized plugin lifetime, so creating another engine does not restart the
-counts. Injection leaves output arguments unchanged and fabricates no
+how to inject cleanup that was claimed but never performed.
+Engines share one evaluator per initialized plugin lifetime. Creating another
+engine does not restart the counts. Injection leaves output arguments unchanged and fabricates no
 metadata, memory views, or request handles. Because it cannot write one, the
 parser rejects `NIXL_SUCCESS` and `NIXL_IN_PROG` for the methods that owe the
 caller an output argument; see [the status vocabulary](fault_config.md).
@@ -103,9 +106,11 @@ caller an output argument; see [the status vocabulary](fault_config.md).
 Set `NIXL_LOG_LEVEL=INFO` before starting the process to capture configuration,
 rule, and injection records. `NIXL_LOG_FILE` can also mirror them to a file.
 Each record carries `experiment_id` and `config_digest`; injection records add
-`rule_id`, `method`, the actual `operation`, `occurrence`, and `status`. String
-values are quoted and escaped. The digest is an Abseil CRC32C checksum of the
-original TOML bytes for run correlation, not a cryptographic integrity check.
+`rule_id`, `method`, the actual `operation`, `occurrence`, and `status`. Rule records
+show the configured first occurrence and any repetition setting. Injection
+records show the matching call number that fired. String values are quoted and
+escaped. The digest is an Abseil CRC32C checksum of the original TOML bytes
+for run correlation, not a cryptographic integrity check.
 
 The proxy reads configuration once per initialized lifetime. Matching calls to
 `nixl_plugin_init` and `nixl_plugin_fini` share that state. Genuine engines retain
@@ -221,8 +226,9 @@ statistical non-perturbation requirement.
 
 That measurement has to separate an armed run from a spent one: while two rules can
 count the same calls, every such call takes a mutex, and an unlocked check skips it
-once those rules are spent. Rules that cannot count the same call, including a lone
-rule, never reach the lock.
+once those rules are spent. Methods with a fractional probability rule also take
+the mutex for random sampling. Other methods with independent selectors use
+only atomic counters.
 
 ## Validation
 

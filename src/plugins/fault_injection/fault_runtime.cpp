@@ -19,6 +19,8 @@
 #include "common/nixl_log.h"
 
 #include <iomanip>
+#include <limits>
+#include <sstream>
 #include <utility>
 
 namespace nixl::fault {
@@ -26,15 +28,28 @@ namespace nixl::fault {
 faultRuntime::faultRuntime(faultConfig config) : config_(std::move(config)), evaluator_(config_) {}
 
 void
-faultRuntime::logRule(const char *event,
-                      const faultRule &rule,
-                      std::optional<nixl_xfer_op_t> operation) const {
+faultRuntime::logRule(const faultRule &rule,
+                      std::optional<nixl_xfer_op_t> operation,
+                      std::optional<uint64_t> occurrence) const {
+    const auto *event = occurrence ? "nixl_fault_injection" : "nixl_fault_rule";
+    std::string repetition;
+    if (!occurrence) {
+        if (rule.probability) {
+            std::ostringstream value;
+            value << " probability=" << std::setprecision(std::numeric_limits<double>::max_digits10)
+                  << *rule.probability;
+            repetition = value.str();
+        } else if (rule.count > 1) {
+            repetition = " count=" + std::to_string(rule.count);
+        }
+    }
     NIXL_INFO << "event=" << event << " experiment_id=" << std::quoted(config_.getExperimentId())
               << " config_digest=" << config_.getDigest() << " rule_id=" << std::quoted(rule.id)
               << " method=" << methodName(rule.method) << " operation="
               << (operation ? operationName(*operation) :
                               (carriesOperation(rule.method) ? "any" : "none"))
-              << " occurrence=" << rule.injectOnOccurrence << " status=" << statusName(rule.status);
+              << " occurrence=" << occurrence.value_or(rule.injectOnOccurrence)
+              << " status=" << statusName(rule.status) << repetition;
 }
 
 void
@@ -45,17 +60,18 @@ faultRuntime::logConfiguration() const {
               << " real_plugin_path=" << std::quoted(config_.getRealPluginPath().string())
               << " rule_count=" << config_.getRules().size();
     for (const auto &rule : config_.getRules()) {
-        logRule("nixl_fault_rule", rule, rule.operation);
+        logRule(rule, rule.operation);
     }
 }
 
 std::optional<nixl_status_t>
 faultRuntime::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation) {
-    const auto *rule = evaluator_.evaluate(method, operation);
+    uint64_t occurrence = 0;
+    const auto *rule = evaluator_.evaluate(method, operation, &occurrence);
     if (!rule) {
         return std::nullopt;
     }
-    logRule("nixl_fault_injection", *rule, operation);
+    logRule(*rule, operation, occurrence);
     return rule->status;
 }
 

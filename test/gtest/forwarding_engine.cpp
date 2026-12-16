@@ -514,6 +514,7 @@ TEST_F(ForwardingEngineTest, LogsConfigurationAndInjectionWithStableIdentity) {
 id = 'quoted "rule"'
 method = "postXfer"
 inject_on_occurrence = 1
+count = 2
 status = "NIXL_ERR_BACKEND"
 )");
     const auto previous_min = absl::MinLogLevel();
@@ -524,16 +525,22 @@ status = "NIXL_ERR_BACKEND"
     runtime->logConfiguration();
     const auto first = runtime->evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
     const auto second = runtime->evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
+    const auto third = runtime->evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
     const auto log = testing::internal::GetCapturedStderr();
     absl::SetMinLogLevel(previous_min);
     absl::SetStderrThreshold(previous_stderr);
     EXPECT_EQ(first, NIXL_ERR_BACKEND);
-    EXPECT_FALSE(second);
+    EXPECT_EQ(second, NIXL_ERR_BACKEND);
+    EXPECT_FALSE(third);
     EXPECT_NE(log.find("event=nixl_fault_config"), std::string::npos);
     EXPECT_NE(log.find("event=nixl_fault_rule"), std::string::npos);
+    EXPECT_NE(log.find(" count=2"), std::string::npos);
     const auto injection = log.find("event=nixl_fault_injection");
     ASSERT_NE(injection, std::string::npos);
-    EXPECT_EQ(log.find("event=nixl_fault_injection", injection + 1), std::string::npos);
+    const auto next = log.find("event=nixl_fault_injection", injection + 1);
+    ASSERT_NE(next, std::string::npos);
+    EXPECT_NE(log.find("occurrence=2 status=NIXL_ERR_BACKEND", next), std::string::npos);
+    EXPECT_EQ(log.find("event=nixl_fault_injection", next + 1), std::string::npos);
     EXPECT_NE(log.find("experiment_id=\"injection-test\"", injection), std::string::npos);
     EXPECT_NE(log.find("config_digest=" + runtime->getConfig().getDigest(), injection),
               std::string::npos);

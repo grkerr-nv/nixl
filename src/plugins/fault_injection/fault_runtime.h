@@ -41,9 +41,9 @@ public:
 
 private:
     void
-    logRule(const char *event,
-            const faultRule &rule,
-            std::optional<nixl_xfer_op_t> operation) const;
+    logRule(const faultRule &rule,
+            std::optional<nixl_xfer_op_t> operation,
+            std::optional<uint64_t> occurrence = std::nullopt) const;
 
     const faultConfig config_;
     ruleEvaluator evaluator_;
