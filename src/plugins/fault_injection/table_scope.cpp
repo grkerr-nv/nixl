@@ -99,6 +99,27 @@ tableScope::positiveInteger(std::string_view key) const {
     return static_cast<uint64_t>(value);
 }
 
+bool
+tableScope::optionalFlag(std::string_view key) const {
+    if (!contains(key)) {
+        return false;
+    }
+    const auto value = table_[key].value_exact<bool>();
+    if (!value) {
+        rejectAndThrow(key, "must be a boolean");
+    }
+    return *value;
+}
+
+double
+tableScope::probability(std::string_view key) const {
+    const auto value = table_[key].value<double>();
+    if (!value || !(*value > 0 && *value <= 1)) {
+        rejectAndThrow(key, "must be a number greater than 0 and at most 1");
+    }
+    return *value;
+}
+
 std::string
 tableScope::qualify(std::string_view key) const {
     return path_ + std::string(key);
