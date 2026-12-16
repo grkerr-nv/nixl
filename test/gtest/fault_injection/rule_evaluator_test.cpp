@@ -203,6 +203,7 @@ TEST(ruleEvaluatorTest, ConcurrentMatchingCallsRespectInjectionCounts) {
     // Eight threads share one evaluator and make 256 calls per method. Check that
     // connect occurrence 17 fires once and disconnect occurrences 31 through 50
     // fire exactly twenty times under contention, leaving both rules spent.
+    // genNotif samples a shared generator, which ThreadSanitizer checks for races.
     constexpr int thread_count = 8;
     constexpr int calls_per_method_per_thread = 32;
     ruleEvaluator evaluator(makeConfig(R"([[fault_injection.rules]]
@@ -216,8 +217,14 @@ method = "disconnect"
 inject_on_occurrence = 31
 count = 20
 status = "NIXL_ERR_REMOTE_DISCONNECT"
+[[fault_injection.rules]]
+id = "sampled-notification"
+method = "genNotif"
+inject_on_occurrence = 1
+probability = 0.5
+status = "NIXL_ERR_BACKEND"
 )"));
-    std::atomic<unsigned> connections{0}, disconnections{0};
+    std::atomic<unsigned> connections{0}, disconnections{0}, notifications{0};
     std::barrier start(thread_count);
     std::vector<std::jthread> workers;
     workers.reserve(thread_count);
@@ -231,6 +238,9 @@ status = "NIXL_ERR_REMOTE_DISCONNECT"
                 if (evaluator.evaluate(backend_method_t::DISCONNECT, std::nullopt)) {
                     disconnections.fetch_add(1, std::memory_order_relaxed);
                 }
+                if (evaluator.evaluate(backend_method_t::GEN_NOTIF, std::nullopt)) {
+                    notifications.fetch_add(1, std::memory_order_relaxed);
+                }
             }
         });
     }
@@ -239,6 +249,8 @@ status = "NIXL_ERR_REMOTE_DISCONNECT"
     }
     EXPECT_EQ(connections.load(), 1U);
     EXPECT_EQ(disconnections.load(), 20U);
+    EXPECT_GT(notifications.load(), 0U);
+    EXPECT_LT(notifications.load(), 256U);
     EXPECT_EQ(evaluator.evaluate(backend_method_t::CONNECT, std::nullopt), nullptr);
     EXPECT_EQ(evaluator.evaluate(backend_method_t::DISCONNECT, std::nullopt), nullptr);
 }
