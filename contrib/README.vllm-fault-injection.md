@@ -125,7 +125,8 @@ docker logs <container> 2>&1 | grep 'event=nixl_fault_'
 
 Startup emits one `event=nixl_fault_config` record per proxy, carrying the
 `experiment_id`, `config_digest`, `real_plugin_path` and `rule_count`, followed
-by one `event=nixl_fault_rule` record per configured rule. Each injection
+by one `event=nixl_fault_rule` record per configured rule, which repeats its
+configuration keys, such as `inject_on_occurrence` and `count`. Each injection
 emits `event=nixl_fault_injection` with the `rule_id`, `method`, `operation`,
 `occurrence` and `status`; `occurrence` is the number of the matching call that
 fired. When a rule samples, the config record also logs `seed`, which replays

@@ -105,13 +105,16 @@ that owe the caller an output argument; see [the status vocabulary](fault_config
 
 Set `NIXL_LOG_LEVEL=INFO` before starting the process to capture configuration,
 rule, and injection records. `NIXL_LOG_FILE` can also mirror them to a file.
-Each record carries `experiment_id` and `config_digest`; injection records add
-`rule_id`, `method`, the actual `operation`, `occurrence`, and `status`. Rule records
-show the configured first occurrence and any repetition setting. Injection
-records show the matching call number that fired. When a rule samples, the
-configuration record adds `seed`; set it in the configuration to replay the
-sampled occurrences. String values are quoted and escaped. The digest is an Abseil CRC32C checksum of the original TOML bytes
-for run correlation, not a cryptographic integrity check.
+Each record carries `experiment_id` and `config_digest`. Rule records repeat
+each rule under its configuration keys: `rule_id`, `method`, the configured
+`operation`, `inject_on_occurrence`, `count` or `probability`, and `status`.
+`match_all_calls` appears as `probability=1`. Injection records carry `rule_id`,
+`method`, the actual `operation`, the matching call number that fired as
+`occurrence`, and `status`; join them to rule records on `rule_id`. When a rule
+samples, the configuration record adds `seed`; set it in the configuration to
+replay the sampled occurrences. String values are quoted and escaped. The digest
+is an Abseil CRC32C checksum of the original TOML bytes for run correlation, not
+a cryptographic integrity check.
 
 The proxy reads configuration once per initialized lifetime. Matching calls to
 `nixl_plugin_init` and `nixl_plugin_fini` share that state. Genuine engines retain

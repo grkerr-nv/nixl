@@ -522,6 +522,11 @@ method = "checkXfer"
 inject_on_occurrence = 1
 probability = 0.1
 status = "NIXL_ERR_BACKEND"
+[[fault_injection.rules]]
+id = "once"
+method = "connect"
+inject_on_occurrence = 1
+status = "NIXL_ERR_BACKEND"
 )");
     const auto previous_min = absl::MinLogLevel();
     const auto previous_stderr = absl::StderrThreshold();
@@ -540,12 +545,22 @@ status = "NIXL_ERR_BACKEND"
     EXPECT_FALSE(third);
     EXPECT_NE(log.find("event=nixl_fault_config"), std::string::npos);
     // The sampled rule draws a seed, and the configuration record must keep it for replay.
-    EXPECT_NE(log.find(" rule_count=2 seed="), std::string::npos);
+    EXPECT_NE(log.find(" rule_count=3 seed="), std::string::npos);
+    // Rule records use the configuration's key names and always name the repetition.
     EXPECT_NE(log.find("event=nixl_fault_rule"), std::string::npos);
-    EXPECT_NE(log.find(" count=2"), std::string::npos);
-    EXPECT_NE(log.find(" probability=0.1\n"), std::string::npos);
+    EXPECT_NE(log.find("method=postXfer operation=any inject_on_occurrence=1 count=2 "
+                       "status=NIXL_ERR_BACKEND"),
+              std::string::npos);
+    EXPECT_NE(log.find("method=checkXfer operation=none inject_on_occurrence=1 probability=0.1 "
+                       "status=NIXL_ERR_BACKEND"),
+              std::string::npos);
+    EXPECT_NE(log.find("method=connect operation=none inject_on_occurrence=1 count=1 "
+                       "status=NIXL_ERR_BACKEND"),
+              std::string::npos);
     const auto injection = log.find("event=nixl_fault_injection");
     ASSERT_NE(injection, std::string::npos);
+    // Only injection records carry occurrence, the matching call number that fired.
+    EXPECT_GT(log.find(" occurrence="), injection);
     const auto next = log.find("event=nixl_fault_injection", injection + 1);
     ASSERT_NE(next, std::string::npos);
     EXPECT_NE(log.find("occurrence=2 status=NIXL_ERR_BACKEND", next), std::string::npos);
