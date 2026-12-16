@@ -162,6 +162,12 @@ public:
         return rules_;
     }
 
+    /** Configured sampling seed, or nullopt when the evaluator should draw one. */
+    [[nodiscard]] std::optional<uint64_t>
+    getSeed() const {
+        return seed_;
+    }
+
 private:
     faultConfig() = default;
 
@@ -170,6 +176,7 @@ private:
     std::string digest_;
     std::filesystem::path realPluginPath_;
     std::vector<faultRule> rules_;
+    std::optional<uint64_t> seed_;
 };
 
 } // namespace nixl::fault

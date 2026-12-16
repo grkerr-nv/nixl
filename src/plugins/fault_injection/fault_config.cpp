@@ -344,7 +344,7 @@ faultConfig::parse(std::string_view text) {
 
     const auto section = root.child(*table, "fault_injection");
     section.rejectUnknownKeysAndThrow(
-        {"schema_version", "experiment_id", "real_plugin_path", "rules"});
+        {"schema_version", "experiment_id", "real_plugin_path", "seed", "rules"});
     if (section.requiredInteger("schema_version") != 1) {
         section.rejectAndThrow("schema_version", "must be integer 1");
     }
@@ -357,6 +357,13 @@ faultConfig::parse(std::string_view text) {
     }
     if (!config.realPluginPath_.has_filename()) {
         section.rejectAndThrow("real_plugin_path", "must name a file, not a directory");
+    }
+    if (section.contains("seed")) {
+        const auto seed = section.requiredInteger("seed");
+        if (seed < 0) {
+            section.rejectAndThrow("seed", "must be a non-negative integer");
+        }
+        config.seed_ = static_cast<uint64_t>(seed);
     }
     config.rules_ = parseRules(section);
     const auto digest = static_cast<uint32_t>(absl::ComputeCrc32c(text));

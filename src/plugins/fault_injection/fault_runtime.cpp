@@ -55,11 +55,14 @@ faultRuntime::logRule(const faultRule &rule,
 
 void
 faultRuntime::logConfiguration() const {
+    // A drawn seed appears only here, and configuring it replays the sampled occurrences.
+    const auto seed = evaluator_.getSeed();
     NIXL_INFO << "event=nixl_fault_config"
               << " experiment_id=" << std::quoted(config_.getExperimentId())
               << " config_digest=" << config_.getDigest()
               << " real_plugin_path=" << std::quoted(config_.getRealPluginPath().string())
-              << " rule_count=" << config_.getRules().size();
+              << " rule_count=" << config_.getRules().size()
+              << (seed ? " seed=" + std::to_string(*seed) : std::string());
     for (const auto &rule : config_.getRules()) {
         logRule(rule, rule.operation);
     }

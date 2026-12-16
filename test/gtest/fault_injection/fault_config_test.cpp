@@ -92,6 +92,12 @@ TEST(faultConfigTest, FingerprintsExactConfigurationBytes) {
     EXPECT_NE(digest, faultConfig::parse(std::string(config_text) + "\n").getDigest());
 }
 
+TEST(faultConfigTest, ParsesOptionalNonNegativeSeed) {
+    EXPECT_FALSE(faultConfig::parse(config_text).getSeed());
+    EXPECT_EQ(faultConfig::parse(std::string(config_text) + "seed = 0\n").getSeed(), 0U);
+    expectInvalid(std::string(config_text) + "seed = -1\n", "fault_injection.seed");
+}
+
 TEST(faultConfigTest, AcceptsOmittedAndEmptyRules) {
     EXPECT_TRUE(faultConfig::parse(config_text).getRules().empty());
     EXPECT_TRUE(faultConfig::parse(std::string(config_text) + "rules = []\n").getRules().empty());

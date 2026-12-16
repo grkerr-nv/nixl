@@ -18,14 +18,53 @@
 #include "rule_evaluator.h"
 #include "common/nixl_log.h"
 
+#include <absl/crc/crc32c.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <iomanip>
+#include <limits>
+#include <random>
 
 namespace nixl::fault {
 namespace {
+
+    constexpr uint64_t golden_gamma = 0x9e3779b97f4a7c15ULL;
+
+    // SplitMix64's output function. Applied to stream + n * golden_gamma, it yields value n
+    // of a SplitMix64 sequence, so any occurrence can be sampled without shared state.
+    uint64_t
+    mix(uint64_t value) {
+        value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
+        return value ^ (value >> 31);
+    }
+
+    // Keep drawn seeds within TOML's integer range so a logged seed can be configured.
+    uint64_t
+    drawSeed() {
+        std::random_device device;
+        const uint64_t high = device();
+        return ((high << 32) | device()) &
+            static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+    }
+
+    // Keying the stream by rule ID keeps a rule's samples stable when other rules change.
+    uint64_t
+    sampleStream(uint64_t seed, const faultRule &rule) {
+        return mix(seed ^ static_cast<uint32_t>(absl::ComputeCrc32c(rule.id)));
+    }
+
+    // Decide one occurrence from the rule's stream alone, so thread timing and calls to
+    // other rules cannot change which occurrences a seed selects.
+    bool
+    sampleOccurrence(uint64_t stream, uint64_t occurrence, double probability) {
+        // The top 53 bits form a uniform double in [0, 1).
+        const auto bits = mix(stream + occurrence * golden_gamma) >> 11;
+        return static_cast<double>(bits) * 0x1.0p-53 < probability;
+    }
 
     // Decrement unless the counter already reached zero, and report the value it held
     // beforehand. Only the caller that sees 1 takes the final eligible occurrence.
@@ -57,8 +96,12 @@ namespace {
 } // namespace
 
 ruleEvaluator::ruleEvaluator(const faultConfig &config) {
-    rules_.reserve(config.getRules().size());
-    for (const auto &rule : config.getRules()) {
+    const auto &rules = config.getRules();
+    if (std::any_of(rules.begin(), rules.end(), [](const auto &rule) { return rule.samples(); })) {
+        seed_ = config.getSeed() ? *config.getSeed() : drawSeed();
+    }
+    rules_.reserve(rules.size());
+    for (const auto &rule : rules) {
         // Different firing occurrences can still count the same backend calls.
         const bool shares_matching_calls =
             std::any_of(rules_.begin(), rules_.end(), [&rule](const auto &existing_state) {
@@ -66,16 +109,14 @@ ruleEvaluator::ruleEvaluator(const faultConfig &config) {
                     (!existing_state.rule.operation || !rule.operation ||
                      existing_state.rule.operation == rule.operation);
             });
-        if (rule.samples() && !random_) {
-            random_.emplace(std::random_device{}());
-        }
-        // Record each affected method once. Order shared counters and random draws together.
-        if ((shares_matching_calls || rule.samples()) &&
+        // Record each affected method once; its counters must agree on concurrent call order.
+        if (shares_matching_calls &&
             std::find(serializedMethods_.begin(), serializedMethods_.end(), rule.method) ==
                 serializedMethods_.end()) {
             serializedMethods_.push_back(rule.method);
         }
-        rules_.emplace_back(rule, rule.lastOccurrence());
+        rules_.emplace_back(
+            rule, rule.lastOccurrence(), rule.samples() ? sampleStream(*seed_, rule) : 0);
     }
 }
 
@@ -122,7 +163,8 @@ ruleEvaluator::evaluate(backend_method_t method,
         const auto &rule = rule_state.rule;
         const auto current = rule.lastOccurrence() - remaining + 1;
         if (current >= rule.injectOnOccurrence) {
-            if (rule.samples() && !std::bernoulli_distribution(*rule.probability)(*random_)) {
+            if (rule.samples() &&
+                !sampleOccurrence(rule_state.stream, current, *rule.probability)) {
                 continue;
             }
             // The parser rejects rules that can fire on the same call, so at most one

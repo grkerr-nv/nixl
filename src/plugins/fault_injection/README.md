@@ -108,8 +108,9 @@ rule, and injection records. `NIXL_LOG_FILE` can also mirror them to a file.
 Each record carries `experiment_id` and `config_digest`; injection records add
 `rule_id`, `method`, the actual `operation`, `occurrence`, and `status`. Rule records
 show the configured first occurrence and any repetition setting. Injection
-records show the matching call number that fired. String values are quoted and
-escaped. The digest is an Abseil CRC32C checksum of the original TOML bytes
+records show the matching call number that fired. When a rule samples, the
+configuration record adds `seed`; set it in the configuration to replay the
+sampled occurrences. String values are quoted and escaped. The digest is an Abseil CRC32C checksum of the original TOML bytes
 for run correlation, not a cryptographic integrity check.
 
 The proxy reads configuration once per initialized lifetime. Matching calls to
@@ -228,9 +229,8 @@ That measurement has to separate an armed run from a spent one: while two rules 
 count the same calls, every such call takes a mutex, and an unlocked check skips it
 once those rules are spent. Probability and `match_all_calls` rules are never
 spent, so when one shares calls with another rule, its method takes the mutex
-for the whole run. Methods with a fractional
-probability rule also take the mutex for random sampling. Other methods with
-independent selectors use only atomic counters.
+for the whole run. Other methods, including those with only independent
+probability rules, use only atomic counters.
 
 ## Validation
 

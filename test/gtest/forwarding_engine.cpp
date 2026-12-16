@@ -539,6 +539,8 @@ status = "NIXL_ERR_BACKEND"
     EXPECT_EQ(second, NIXL_ERR_BACKEND);
     EXPECT_FALSE(third);
     EXPECT_NE(log.find("event=nixl_fault_config"), std::string::npos);
+    // The sampled rule draws a seed, and the configuration record must keep it for replay.
+    EXPECT_NE(log.find(" rule_count=2 seed="), std::string::npos);
     EXPECT_NE(log.find("event=nixl_fault_rule"), std::string::npos);
     EXPECT_NE(log.find(" count=2"), std::string::npos);
     EXPECT_NE(log.find(" probability=0.1\n"), std::string::npos);

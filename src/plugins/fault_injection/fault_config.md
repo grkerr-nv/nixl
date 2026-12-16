@@ -72,8 +72,7 @@ actual occurrence when a rule fires. Returned rule pointers remain valid until
 the evaluator is destroyed.
 
 Rules whose selectors overlap advance together, so every counter agrees on the
-order of concurrent calls. Fractional probabilities use the same mutex to protect
-the random number generator.
+order of concurrent calls. Sampling reads no shared state and takes no lock.
 
 Counters live in the evaluator, so a second evaluator over the same configuration
 restarts them. The proxy constructs one per loaded plugin and shares it with every
@@ -95,7 +94,9 @@ inject_on_occurrence = 1
 status = "NIXL_ERR_BACKEND"
 ```
 
-`schema_version`, `experiment_id`, and `real_plugin_path` are required.
+`schema_version`, `experiment_id`, and `real_plugin_path` are required. The
+optional `seed` fixes which occurrences probability rules select; see
+[repeated faults](#repeated-faults).
 `schema_version` must be integer `1`. IDs and paths must be nonempty and free of
 control characters, which would corrupt error messages and logs.
 `real_plugin_path` must be absolute and name a file, not a directory; the loader
@@ -130,8 +131,18 @@ fires once. To repeat it, add one of the following settings to the rule.
 | `probability = 0.25` | Give each call from call 2 onward an independent 25% chance of injection. |
 
 `count` must be a positive integer. `probability` must be a number greater than
-zero and at most one. Sampling continues after a miss or a hit. Each evaluator
-seeds its generator at initialization when needed.
+zero and at most one. Sampling continues after a miss or a hit.
+
+Each sampling decision depends only on the seed, the rule `id`, and the
+occurrence number. Thread timing and calls to other rules cannot change which
+occurrences a seed selects. Adding, removing, or reordering other rules leaves
+a rule's selections unchanged; renaming the rule changes them.
+
+Set `seed = 42` in `[fault_injection]` to fix the selections. The seed must be a
+non-negative integer. Without it, each evaluator draws a seed when a rule
+samples. The `nixl_fault_config` record logs the seed in use, so configuring
+that value replays the same occurrences. Which call becomes a given occurrence
+still depends on the order of calls.
 
 `match_all_calls = true` sets `probability` to 1.0. Set `inject_on_occurrence = 1`
 to start on the first matching call. Use only one of `count`, `probability`, or

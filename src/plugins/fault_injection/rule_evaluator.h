@@ -24,7 +24,6 @@
 #include <cstdint>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <utility>
 #include <vector>
 
@@ -66,21 +65,31 @@ public:
              std::optional<nixl_xfer_op_t> operation,
              uint64_t *occurrence = nullptr);
 
+    /** The configured or drawn sampling seed, or nullopt when no rule samples. */
+    [[nodiscard]] std::optional<uint64_t>
+    getSeed() const {
+        return seed_;
+    }
+
 private:
     struct ruleState {
-        ruleState(faultRule definition, uint64_t count)
+        ruleState(faultRule definition, uint64_t count, uint64_t sample_stream)
             : rule(std::move(definition)),
-              remaining(count) {}
+              remaining(count),
+              stream(sample_stream) {}
 
         // An atomic member leaves ruleState uncopyable, which std::vector needs for
         // growth. Construction is single threaded, so moving the counter's value is safe.
         ruleState(ruleState &&other) noexcept
             : rule(std::move(other.rule)),
-              remaining(other.remaining.load(std::memory_order_relaxed)) {}
+              remaining(other.remaining.load(std::memory_order_relaxed)),
+              stream(other.stream) {}
 
         faultRule rule;
         // Counts down from the last eligible occurrence. Zero means spent.
         std::atomic<uint64_t> remaining;
+        // Derived from the seed and rule ID; only sampling rules use it.
+        uint64_t stream;
     };
 
     std::vector<ruleState> rules_;
@@ -91,8 +100,7 @@ private:
     // mutex ever becomes a performance bottleneck, use an std::array<std::mutex, N>
     // indexed by method instead.
     std::mutex orderingMutex_;
-    // Only fractional probabilities need a generator. The ordering mutex protects it.
-    std::optional<std::minstd_rand> random_;
+    std::optional<uint64_t> seed_;
 };
 
 } // namespace nixl::fault
