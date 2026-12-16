@@ -216,7 +216,9 @@ inject_on_occurrence = 3
 status = "NIXL_ERR_BACKEND"
 )";
     const auto writes = later + "operation = 'NIXL_WRITE'\n";
-    expectInvalid(first + "count = 3" + writes, "overlaps rule 'fail-first-post'");
+    expectInvalid(first + "count = 3" + writes,
+                  "overlaps rule 'fail-first-post': same method and operation, and both can "
+                  "fire on occurrence 3");
     expectInvalid(first + "probability = 0.1" + writes, "overlaps rule 'fail-first-post'");
 
     // The third call in either direction can be the third write.
@@ -227,7 +229,9 @@ inject_on_occurrence = 1
 count = 3
 status = "NIXL_ERR_BACKEND"
 )";
-    expectInvalid(both + writes, "overlaps rule 'both'");
+    expectInvalid(both + writes,
+                  "overlaps rule 'both': the rule without an operation counts both "
+                  "directions, so its occurrence 3 can be occurrence 3 of the directional rule");
 }
 
 TEST(faultConfigTest, RejectsRulesThatCanMatchTheSameCall) {
@@ -251,7 +255,8 @@ operation = "NIXL_WRITE"
 inject_on_occurrence = 1
 status = "NIXL_ERR_CANCELED"
 )",
-                  "overlaps rule 'fail-first-post': same method, operation and occurrence");
+                  "overlaps rule 'fail-first-post': same method and operation, and both can "
+                  "fire on occurrence 1");
 
     // A disjoint operation and a later occurrence stay independent.
     const auto config = faultConfig::parse(base + R"([[fault_injection.rules]]

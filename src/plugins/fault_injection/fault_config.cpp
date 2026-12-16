@@ -227,7 +227,9 @@ namespace {
                 earlier.lastOccurrence() < rule.injectOnOccurrence) {
                 return {};
             }
-            return "same method, operation and occurrence";
+            // Intersecting ranges share their later start.
+            return "same method and operation, and both can fire on occurrence " +
+                std::to_string(std::max(rule.injectOnOccurrence, earlier.injectOnOccurrence));
         }
         if (rule.operation && earlier.operation) {
             // Two different directions never count the same call.
