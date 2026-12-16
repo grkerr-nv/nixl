@@ -17,6 +17,7 @@
 
 #include "rule_evaluator.h"
 #include "common/nixl_log.h"
+#include "lib/splitmix64.h"
 
 #include <absl/crc/crc32c.h>
 
@@ -31,17 +32,6 @@
 namespace nixl::fault {
 namespace {
 
-    constexpr uint64_t golden_gamma = 0x9e3779b97f4a7c15ULL;
-
-    // SplitMix64's output function. Applied to stream + n * golden_gamma, it yields value n
-    // of a SplitMix64 sequence, so any occurrence can be sampled without shared state.
-    uint64_t
-    mix(uint64_t value) {
-        value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
-        return value ^ (value >> 31);
-    }
-
     // Keep drawn seeds within TOML's integer range so a logged seed can be configured.
     uint64_t
     drawSeed() {
@@ -51,19 +41,18 @@ namespace {
             static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
     }
 
-    // Keying the stream by rule ID keeps a rule's samples stable when other rules change.
+    // Seed each rule's SplitMix64 sequence from its ID, so a rule's samples stay the same
+    // when other rules are added, removed, or reordered.
     uint64_t
     sampleStream(uint64_t seed, const faultRule &rule) {
-        return mix(seed ^ static_cast<uint32_t>(absl::ComputeCrc32c(rule.id)));
+        return splitmix64::mix(seed ^ static_cast<uint32_t>(absl::ComputeCrc32c(rule.id)));
     }
 
-    // Decide one occurrence from the rule's stream alone, so thread timing and calls to
-    // other rules cannot change which occurrences a seed selects.
+    // Decide occurrence n from output n of the rule's sequence alone, so thread timing and
+    // calls to other rules cannot change which occurrences a seed selects.
     bool
     sampleOccurrence(uint64_t stream, uint64_t occurrence, double probability) {
-        // The top 53 bits form a uniform double in [0, 1).
-        const auto bits = mix(stream + occurrence * golden_gamma) >> 11;
-        return static_cast<double>(bits) * 0x1.0p-53 < probability;
+        return splitmix64::toUnitInterval(splitmix64::output(stream, occurrence)) < probability;
     }
 
     // Decrement unless the counter already reached zero, and report the value it held

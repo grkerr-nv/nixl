@@ -134,9 +134,10 @@ fires once. To repeat it, add one of the following settings to the rule.
 zero and at most one. Sampling continues after a miss or a hit.
 
 Each sampling decision depends only on the seed, the rule `id`, and the
-occurrence number. Thread timing and calls to other rules cannot change which
-occurrences a seed selects. Adding, removing, or reordering other rules leaves
-a rule's selections unchanged; renaming the rule changes them.
+occurrence number, using [SplitMix64](lib/README.md). Thread timing and calls
+to other rules cannot change which occurrences a seed selects. Adding,
+removing, or reordering other rules leaves a rule's selections unchanged;
+renaming the rule changes them.
 
 Set `seed = 42` in `[fault_injection]` to fix the selections. The seed must be a
 non-negative integer. Without it, each evaluator draws a seed when a rule
