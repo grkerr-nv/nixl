@@ -213,14 +213,37 @@ and `occurrence` within the process, even if calls finish out of order.
 A delay cannot be interrupted. Shutdown waits for delayed calls to finish.
 A rule cannot both delay a call and fail it.
 
-Core holds the agent lock across some backend calls. In an agent created with
-`NIXL_THREAD_SYNC_STRICT` or `NIXL_THREAD_SYNC_RW`, a delay there also stalls
-other agent threads, including the listener thread, as a slow genuine backend
-would. Core holds the lock exclusively around the registration, connection,
-metadata, and `getNotifs` methods, and shared around `prepXfer`,
-`estimateXferCost`, and `genNotif`. `postXfer`, `checkXfer`, `releaseReqH`,
-`queryMem`, and `prepMemView` run without it. Python agents default to
-`NIXL_THREAD_SYNC_NONE` unless the listener thread is enabled.
+#### Delays and the agent lock
+
+Core holds the agent lock during most backend calls. Core also holds the lock
+during a delay in one of these calls, as it does for a slow genuine backend.
+
+| Lock | Methods |
+| --- | --- |
+| Exclusive | `registerMem`, `deregisterMem`, `loadLocalMD`, `getPublicData`, `unloadMD`, `connect`, `disconnect`, `getConnInfo`, `loadRemoteConnInfo`, `loadRemoteMD`, `getNotifs` |
+| Shared | `prepXfer`, `postXfer`, `checkXfer`, `releaseReqH`, `estimateXferCost`, `genNotif` |
+| None | `queryMem`, `prepMemView` |
+
+Core holds the lock exclusively during `releaseReqH` if the remote metadata is
+not valid.
+
+The effect of a delay depends on the sync mode of the agent:
+
+- `NIXL_THREAD_SYNC_STRICT` uses one mutex for shared and exclusive calls. All
+  other locked calls wait for a delayed locked call.
+- `NIXL_THREAD_SYNC_RW` lets shared calls run at the same time. All other
+  locked calls wait for a delayed exclusive call. A delayed shared call makes
+  the next exclusive call wait. Shared calls that start after that exclusive
+  call also wait.
+- Because each agent now runs a metadata thread, core changes
+  `NIXL_THREAD_SYNC_NONE`, the default, to `NIXL_THREAD_SYNC_STRICT`.
+
+The metadata thread also uses the lock. If it waits, the metadata exchange with
+peers also waits.
+
+Applications often poll for notifications and transfer status. With a repeated
+delay on `getNotifs` or `checkXfer`, core holds the lock for the delay on each
+poll.
 
 ## Errors
 
