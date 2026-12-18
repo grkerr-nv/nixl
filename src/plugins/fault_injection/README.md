@@ -49,9 +49,9 @@ generated `pluginlist` over `NIXL_PLUGIN_DIR`. Statically built-in backends also
 bypass dynamic discovery. Keep the framework's backend selection as `UCX`.
 
 Core caches loaded plugins. Start a fresh process after changing fault rules,
-`real_plugin_path` (including aliases), or `NIXL_UCX_DEEPBIND`. Creating another
-agent does not reload configuration or reset injection counters. In-process proxy
-unload/reinitialization is unsupported for harness runs.
+`real_plugin_path` (including aliases), or `NIXL_PLUGIN_UCX_DEEPBIND`. Creating
+another agent does not reload configuration or reset injection counters.
+In-process proxy unload/reinitialization is unsupported for harness runs.
 
 The current [vLLM testing path](../../../contrib/README.vllm-fault-injection.md)
 uses one proxied UCX backend per process and does not require in-process
@@ -92,25 +92,36 @@ By default, the rule fires once. Add `count = 3` to fail the first three writes,
 write with a 25% chance. See [repeated faults](fault_config.md#repeated-faults).
 
 The selected call returns the configured status without invoking the genuine
-backend. The cleanup methods are the exception: an injected error on
-`deregisterMem`, `disconnect`, `unloadMD`, or `releaseReqH` runs the genuine
+backend. An injected `releaseReqH` error preserves the request for retry.
+An injected error on `deregisterMem`, `disconnect`, or `unloadMD` runs the genuine
 call first, so the resource is released while the caller still sees the
 failure. A non-error status on those suppresses the call as usual, which is
 how to inject cleanup that was claimed but never performed.
 Engines share one evaluator per initialized plugin lifetime. Creating another
-engine does not restart the counts. Injection leaves output arguments unchanged
-and fabricates no metadata, memory views, or request handles. Because it cannot
-write one, the parser rejects `NIXL_SUCCESS` and `NIXL_IN_PROG` for the methods
-that owe the caller an output argument; see [the status vocabulary](fault_config.md).
+engine does not restart the counts. Status injection leaves output arguments
+unchanged and fabricates no metadata, memory views, or request handles. Because
+it cannot write one, the parser rejects `NIXL_SUCCESS` and `NIXL_IN_PROG` for
+methods that owe the caller an output argument. See [the status vocabulary](fault_config.md).
+
+To delay the first write, replace the `status` line with `delay_ms = 250`.
+The same repetition settings apply. For example, add `probability = 0.25` to
+give each write a 25% chance of a delay. For each selected write, the proxy
+blocks the calling thread for at least 250 ms before invoking `postXfer`
+and passes through the backend's status and outputs. Core holds the agent
+lock during `postXfer`, so the delay can also make other agent threads wait.
+See [delays and the agent lock](fault_config.md#delays-and-the-agent-lock).
 
 Set `NIXL_LOG_LEVEL=INFO` before starting the process to capture configuration,
 rule, and injection records. `NIXL_LOG_FILE` can also mirror them to a file.
 Each record carries `experiment_id` and `config_digest`. Rule records repeat
 each rule under its configuration keys: `rule_id`, `method`, the configured
-`operation`, `inject_on_occurrence`, `count` or `probability`, and `status`.
+`operation`, `inject_on_occurrence`, `count` or `probability`, and either
+`status` or `delay_ms`.
 `match_all_calls` appears as `probability=1`. Injection records carry `rule_id`,
 `method`, the actual `operation`, the matching call number that fired as
-`occurrence`, and `status`; join them to rule records on `rule_id`. When a rule
+`occurrence`, and either `status` or `delay_ms`. Join them to rule records on
+`rule_id`. A delay logs an injection at the start and `event=nixl_fault_delay_end`
+with the same fields plus `backend_status` when the backend returns. When a rule
 samples, the configuration record adds `seed`; set it in the configuration to
 replay the sampled occurrences. String values are quoted and escaped. The digest
 is an Abseil CRC32C checksum of the original TOML bytes for run correlation, not
@@ -129,7 +140,7 @@ omits. One immutable name/version pair keeps returned pointers stable across
 finalization and reinitialization while the proxy library remains loaded.
 Reinitialization with a different name or version fails; start a new process to
 change backend identity. When `real_plugin_path` names `libplugin_UCX.so`, the
-proxy applies core's `NIXL_UCX_DEEPBIND` policy to it. See
+proxy applies core's `NIXL_PLUGIN_UCX_DEEPBIND` policy to it. See
 [loader limitations](plugin_loader.md).
 
 The proxy mutex serializes its initialization and finalization callbacks, but
@@ -160,7 +171,7 @@ helper for the fault-injection proxy. It forwards every current
 memory-view overloads.
 
 See [fault configuration](fault_config.md) for the parsed configuration and
-status-rule schema used by the proxy, and [plugin loading](plugin_loader.md)
+rule schema used by the proxy, and [plugin loading](plugin_loader.md)
 for loading a genuine backend by path.
 
 ## Ownership and use
