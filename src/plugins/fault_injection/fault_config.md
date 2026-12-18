@@ -220,9 +220,9 @@ during a delay in one of these calls, as it does for a slow genuine backend.
 
 | Lock | Methods |
 | --- | --- |
-| Exclusive | `registerMem`, `deregisterMem`, `loadLocalMD`, `getPublicData`, `unloadMD`, `connect`, `disconnect`, `getConnInfo`, `loadRemoteConnInfo`, `loadRemoteMD`, `getNotifs` |
+| Exclusive | `registerMem`, `deregisterMem`, `loadLocalMD`, `getPublicData`, `unloadMD`, `connect`, `disconnect`, `getConnInfo`, `loadRemoteConnInfo`, `loadRemoteMD`, `getNotifs`, `prepMemView` |
 | Shared | `prepXfer`, `postXfer`, `checkXfer`, `releaseReqH`, `estimateXferCost`, `genNotif` |
-| None | `queryMem`, `prepMemView` |
+| None | `queryMem` |
 
 Core holds the lock exclusively during `releaseReqH` if the remote metadata is
 not valid.
