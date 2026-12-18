@@ -18,15 +18,17 @@
 #include "fault_config.h"
 
 #include "table_scope.h"
+#include "common/scoped_fd.h"
 
 #include <absl/crc/crc32c.h>
 #include <toml++/toml.hpp>
 
 #include <algorithm>
-#include <fstream>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <iomanip>
 #include <initializer_list>
-#include <iterator>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -293,26 +295,36 @@ namespace {
 
     std::string
     readFile(const std::filesystem::path &path) {
-        std::ifstream file(path, std::ios::binary);
-        if (!file) {
-            throw std::runtime_error("Cannot open fault configuration: " + path.string());
+        // A replacement may be a FIFO. Open without blocking and check the opened inode.
+        scopedFd file(open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+        if (!file.valid()) {
+            throw std::system_error(errno,
+                                    std::generic_category(),
+                                    "Cannot open fault configuration: " + path.string());
         }
-        // Opening a directory succeeds on common platforms, and only reading it fails.
-        // std::istreambuf_iterator reads the stream buffer directly and never sets the
-        // stream's own error bits, so checking file.bad() afterwards would miss that on
-        // some standard libraries. Reject anything that is not a regular file instead.
-        std::error_code status;
-        if (!std::filesystem::is_regular_file(path, status)) {
+        struct stat info;
+        if (fstat(file.get(), &info) < 0) {
+            throw std::system_error(errno,
+                                    std::generic_category(),
+                                    "Cannot stat fault configuration: " + path.string());
+        }
+        if (!S_ISREG(info.st_mode)) {
             throw std::runtime_error("Not a regular file, cannot read fault configuration: " +
                                      path.string());
         }
-        try {
-            return std::string(std::istreambuf_iterator<char>(file),
-                               std::istreambuf_iterator<char>());
-        }
-        catch (const std::ios_base::failure &error) {
-            throw std::runtime_error("Cannot read fault configuration: " + path.string() + ": " +
-                                     error.what());
+        std::string text;
+        char buffer[4096];
+        for (;;) {
+            const auto count = read(file.get(), buffer, sizeof(buffer));
+            if (count > 0) {
+                text.append(buffer, count);
+            } else if (count == 0) {
+                return text;
+            } else if (errno != EINTR) {
+                throw std::system_error(errno,
+                                        std::generic_category(),
+                                        "Cannot read fault configuration: " + path.string());
+            }
         }
     }
 

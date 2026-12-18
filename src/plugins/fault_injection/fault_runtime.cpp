@@ -114,4 +114,21 @@ faultRuntime::logDelayEnd(const faultRule &rule,
               << " backend_status=" << statusName(backend_status);
 }
 
+void
+liveRuntime::reload(faultConfig config) {
+    const auto current = get();
+    if (config == current->getConfig()) {
+        return;
+    }
+    if (config.getRealPluginPath() != current->getConfig().getRealPluginPath()) {
+        throw std::invalid_argument("Changing real_plugin_path requires a process restart");
+    }
+    auto next = std::make_shared<faultRuntime>(std::move(config));
+    {
+        const std::lock_guard lock(mutex_);
+        current_ = next;
+    }
+    next->logConfiguration();
+}
+
 } // namespace nixl::fault

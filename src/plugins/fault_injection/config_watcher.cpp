@@ -1,0 +1,120 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "config_watcher.h"
+#include "common/nixl_log.h"
+
+#include <cerrno>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <sys/inotify.h>
+#include <system_error>
+
+namespace nixl::fault {
+
+configWatcher::configWatcher(std::filesystem::path path)
+    : path_(std::move(path)),
+      events_(inotify_init1(IN_CLOEXEC)) {
+    if (!events_.valid()) {
+        throw std::system_error(errno, std::generic_category(), "inotify_init1");
+    }
+    if (inotify_add_watch(events_.get(),
+                          path_.parent_path().c_str(),
+                          IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVE_SELF | IN_DELETE_SELF |
+                              IN_ONLYDIR) < 0) {
+        throw std::system_error(errno,
+                                std::generic_category(),
+                                "Cannot watch fault config directory " +
+                                    path_.parent_path().string());
+    }
+    stop_ = nixl::scopedFd(eventfd(0, EFD_CLOEXEC));
+    if (!stop_.valid()) {
+        throw std::system_error(errno, std::generic_category(), "eventfd");
+    }
+}
+
+void
+configWatcher::start(std::shared_ptr<faultRuntime> initial) {
+    updates_ = std::make_shared<liveRuntime>(std::move(initial));
+    thread_ = std::thread([this] {
+        try {
+            run();
+        }
+        catch (const std::exception &error) {
+            NIXL_ERROR << "Fault config watcher stopped for " << path_ << ": " << error.what();
+        }
+    });
+}
+
+configWatcher::~configWatcher() {
+    if (thread_.joinable()) {
+        while (eventfd_write(stop_.get(), 1) < 0 && errno == EINTR) {}
+        thread_.join();
+    }
+}
+
+void
+configWatcher::run() {
+    pollfd fds[] = {{stop_.get(), POLLIN, 0}, {events_.get(), POLLIN, 0}};
+    const auto filename = path_.filename().string();
+    alignas(inotify_event) char buffer[4096];
+    for (;;) {
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            throw std::system_error(errno, std::generic_category(), "poll");
+        }
+        if (fds[0].revents) {
+            return;
+        }
+        if (!(fds[1].revents & POLLIN)) {
+            throw std::runtime_error("inotify descriptor unavailable");
+        }
+        const auto count = read(events_.get(), buffer, sizeof(buffer));
+        if (count < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            throw std::system_error(errno, std::generic_category(), "read inotify events");
+        }
+        bool changed = false;
+        for (ssize_t offset = 0; offset < count;) {
+            const auto &event = *reinterpret_cast<const inotify_event *>(buffer + offset);
+            if (event.mask & (IN_IGNORED | IN_DELETE_SELF | IN_MOVE_SELF | IN_UNMOUNT)) {
+                throw std::runtime_error("watched directory moved or disappeared");
+            }
+            // Kubelet replaces ..data to publish all files in a ConfigMap together.
+            if ((event.mask & IN_Q_OVERFLOW) ||
+                (event.len &&
+                 (filename == event.name || std::string_view(event.name) == "..data"))) {
+                changed = true;
+            }
+            offset += sizeof(event) + event.len;
+        }
+        if (changed) {
+            try {
+                updates_->reload(faultConfig::load(path_));
+            }
+            catch (const std::exception &error) {
+                NIXL_WARN << "Rejected fault config reload for " << path_ << ": " << error.what();
+            }
+        }
+    }
+}
+
+} // namespace nixl::fault
