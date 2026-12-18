@@ -617,7 +617,7 @@ delay_ms = 1
               std::string::npos);
     const auto injection = log.find("event=nixl_fault_injection");
     ASSERT_NE(injection, std::string::npos);
-    // The first occurrence appears when a rule fires. Delay completion repeats it.
+    // Rule records do not have an occurrence field.
     EXPECT_GT(log.find(" occurrence="), injection);
     const auto next = log.find("event=nixl_fault_injection", injection + 1);
     ASSERT_NE(next, std::string::npos);

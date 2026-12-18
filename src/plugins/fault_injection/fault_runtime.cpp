@@ -43,17 +43,11 @@ namespace {
         return "probability=" + std::string(value.data(), written.ptr);
     }
 
-    // Rule and injection records share these fields and join on rule_id. The fields that
-    // follow differ on purpose. A rule record repeats the configuration under its TOML key
-    // names: inject_on_occurrence is the first eligible call. An injection record reports
-    // what happened: operation is the call's actual direction and occurrence is the matching
-    // call number that fired. A repeated rule fires on later occurrences than it starts at,
-    // so one key for both would mean two different numbers.
     struct ruleFields {
         const faultConfig &config;
         const faultRule &rule;
         std::optional<nixl_xfer_op_t> operation;
-        std::optional<uint64_t> occurrence = std::nullopt;
+        std::optional<uint64_t> occurrence = std::nullopt; // Empty for rule records.
     };
 
     // Streams directly into the log line, so an injection builds no intermediate string.

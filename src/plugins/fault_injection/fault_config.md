@@ -212,7 +212,8 @@ logged when the call returns. Match each start to its completion by `rule_id`
 and `occurrence` within the process, even if calls finish out of order.
 
 A delay cannot be interrupted. Shutdown waits for delayed calls to finish.
-A rule cannot both delay a call and fail it.
+A rule cannot both delay a call and fail it. Two rules also cannot do this. See
+[overlap checks](#overlap-checks).
 
 #### Delays and the agent lock
 
