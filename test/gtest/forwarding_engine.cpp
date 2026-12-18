@@ -485,8 +485,6 @@ TEST_F(ForwardingEngineTest, RunsCleanupOnlyForAnInjectedError) {
     }
 }
 
-// Core retries a failed release with the same handle, so no injected error may release it,
-// including the repeats of a counted rule.
 TEST_F(ForwardingEngineTest, PreservesRequestForRetryAfterInjectedReleaseError) {
     const auto runtime = makeRuntime(R"([[fault_injection.rules]]
 id = "fail-two-releases"
