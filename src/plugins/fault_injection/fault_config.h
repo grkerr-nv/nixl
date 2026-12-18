@@ -106,6 +106,9 @@ struct faultRule {
     uint64_t count = 1;
     std::optional<double> probability;
 
+    bool
+    operator==(const faultRule &) const = default;
+
     [[nodiscard]] bool
     samples() const {
         return probability && *probability < 1;
@@ -137,6 +140,9 @@ struct faultRule {
  */
 class faultConfig {
 public:
+    bool
+    operator==(const faultConfig &) const = default;
+
     /** Parse schema version 1. Throws std::invalid_argument for invalid TOML or schema. */
     [[nodiscard]] static faultConfig
     parse(std::string_view text);

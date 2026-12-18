@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-#include "fault_config.h"
+#include "config_watcher.h"
 #include "forwarding_engine.h"
 #include "plugin_loader.h"
 #include "backend/backend_plugin.h"
@@ -51,8 +51,8 @@ shouldDeepBind(const std::filesystem::path &real_plugin_path) {
     }
 }
 
-nixl::fault::faultConfig
-readConfig() {
+std::filesystem::path
+configPath() {
     // Read through the config facade, as the deepbind policy does, so a NIXL configuration
     // file can supply this too. An empty setting is a mistake, not an unset one.
     const auto file = nixl::config::getValueOptional<std::string>("NIXL_FAULT_CONFIG_FILE");
@@ -60,15 +60,20 @@ readConfig() {
         throw std::invalid_argument(
             "NIXL_FAULT_CONFIG_FILE must specify real_plugin_path configuration");
     }
-    return nixl::fault::faultConfig::load(*file);
+    return std::filesystem::absolute(*file);
 }
 
 struct proxyState {
-    explicit proxyState(nixl::fault::faultConfig config)
-        : runtime(std::make_shared<nixl::fault::faultRuntime>(std::move(config))),
+    explicit proxyState(const std::filesystem::path &path)
+        : watcher(nixl::config::getValueDefaulted<bool>("NIXL_FAULT_CONFIG_RELOAD", false) ?
+                      std::make_unique<nixl::fault::configWatcher>(path) :
+                      nullptr),
+          runtime(
+              std::make_shared<nixl::fault::faultRuntime>(nixl::fault::faultConfig::load(path))),
           loader(runtime->getConfig().getRealPluginPath(),
                  shouldDeepBind(runtime->getConfig().getRealPluginPath())) {}
 
+    std::unique_ptr<nixl::fault::configWatcher> watcher;
     std::shared_ptr<nixl::fault::faultRuntime> runtime;
     nixl::fault::pluginLoader loader;
 };
@@ -154,11 +159,11 @@ createEngine(const nixlBackendInitParams *params) {
                                         "' but real_plugin_path provides '" +
                                         owner->loader.getName() + "'");
         }
-        // Move the unique owner with its genuine plugin deleter and lifetime.
-        // Empty configurations keep the forwarding path free of evaluator calls.
-        auto runtime = owner->runtime->getConfig().getRules().empty() ? nullptr : owner->runtime;
-        return new nixl::fault::forwardingEngine(
-            params, owner->loader.createEngine(params), std::move(runtime));
+        return new nixl::fault::forwardingEngine(params,
+                                                 owner->loader.createEngine(params),
+                                                 owner->runtime,
+                                                 owner->watcher ? owner->watcher->getUpdates() :
+                                                                  nullptr);
     });
 }
 
@@ -195,13 +200,19 @@ nixl_plugin_init() {
     return callGuarded("Cannot initialize fault proxy", []() -> nixlBackendPlugin * {
         const std::lock_guard lock(state_mutex);
         if (!state) {
-            auto created = std::make_shared<proxyState>(readConfig());
+            auto created = std::make_shared<proxyState>(configPath());
             // Retain both before publishing either, so identity never goes half updated.
             const auto &[name, version] = retainIdentity(created->loader);
+            created->runtime->logConfiguration();
+            if (created->watcher) {
+                created->watcher->start(std::move(created->runtime));
+            } else if (created->runtime->getConfig().getRules().empty()) {
+                // An unwatched, empty configuration bypasses rule evaluation.
+                created->runtime.reset();
+            }
             plugin_name.store(name.c_str(), std::memory_order_release);
             plugin_version.store(version.c_str(), std::memory_order_release);
             state = new std::shared_ptr<proxyState>(std::move(created));
-            (*state)->runtime->logConfiguration();
         }
         ++initializations;
         return &plugin;
