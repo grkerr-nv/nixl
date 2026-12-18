@@ -41,7 +41,7 @@ public:
         return config_;
     }
 
-    /** Apply the selected action: sleep for a delay, or return the status to inject. */
+    /** If a rule fires, log it, then sleep for a delay or return the status to inject. */
     [[nodiscard]] faultOutcome
     evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation);
 
