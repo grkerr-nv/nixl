@@ -92,8 +92,8 @@ By default, the rule fires once. Add `count = 3` to fail the first three writes,
 write with a 25% chance. See [repeated faults](fault_config.md#repeated-faults).
 
 The selected call returns the configured status without invoking the genuine
-backend. The cleanup methods are the exception: an injected error on
-`deregisterMem`, `disconnect`, `unloadMD`, or `releaseReqH` runs the genuine
+backend. An injected `releaseReqH` error preserves the request for retry.
+An injected error on `deregisterMem`, `disconnect`, or `unloadMD` runs the genuine
 call first, so the resource is released while the caller still sees the
 failure. A non-error status on those suppresses the call as usual, which is
 how to inject cleanup that was claimed but never performed.

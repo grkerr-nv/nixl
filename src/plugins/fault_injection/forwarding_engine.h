@@ -141,10 +141,14 @@ public:
         engine_->cancelXfer(handle);
     }
 
+    // Unlike the other cleanup methods, an injected error must not release the request: core keeps
+    // the handle after a failed release and retries with it, so releasing it here would release
+    // it twice.
     nixl_status_t
     releaseReqH(nixlBackendReqH *handle) const override {
-        return forwardCleanup(backend_method_t::RELEASE_REQ_H,
-                              [&] { return engine_->releaseReqH(handle); });
+        return forward(backend_method_t::RELEASE_REQ_H, std::nullopt, [&] {
+            return engine_->releaseReqH(handle);
+        });
     }
 
     nixl_status_t
