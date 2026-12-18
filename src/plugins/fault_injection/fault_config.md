@@ -42,8 +42,9 @@ source can change or disappear afterwards.
 computed by Abseil from the original TOML bytes for run correlation. Whitespace
 changes alter it; it is not a cryptographic hash.
 
-The proxy loads the file through `NIXL_FAULT_CONFIG_FILE` once per initialized
-lifetime and uses `getRealPluginPath()` to load the genuine backend.
+The proxy loads the file named by `NIXL_FAULT_CONFIG_FILE` and uses
+`getRealPluginPath()` to load the genuine backend. Enable
+[live reload](README.md#live-reload) to apply rule changes after initialization.
 
 ### Rule evaluator
 
@@ -75,8 +76,8 @@ Rules whose selectors overlap advance together, so every counter agrees on the
 order of concurrent calls. Sampling reads no shared state and takes no lock.
 
 Counters live in the evaluator, so a second evaluator over the same configuration
-restarts them. The proxy constructs one per loaded plugin and shares it with every
-backend engine. Creating a new engine leaves the counters unchanged.
+restarts them. Engines share the active evaluator. Creating a new engine leaves
+the counters unchanged. Accepting a changed configuration starts a new evaluator.
 
 ## Schema
 

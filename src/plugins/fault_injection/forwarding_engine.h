@@ -34,9 +34,11 @@ class forwardingEngine : public nixlBackendEngine {
 public:
     forwardingEngine(const nixlBackendInitParams *params,
                      engine_ptr_t engine,
-                     std::shared_ptr<faultRuntime> runtime = nullptr)
+                     std::shared_ptr<faultRuntime> runtime = nullptr,
+                     std::shared_ptr<liveRuntime> updates = nullptr)
         : nixlBackendEngine(validateParams(params), snapshotCapabilities(engine.get())),
           runtime_(std::move(runtime)),
+          updates_(std::move(updates)),
           engine_(std::move(engine)) {
         if (!engine_) {
             throw std::invalid_argument("A wrapped backend engine is required");
@@ -272,10 +274,13 @@ private:
     template<typename call_t>
     nixl_status_t
     forward(backend_method_t method, std::optional<nixl_xfer_op_t> operation, call_t &&call) const {
-        if (!runtime_) {
+        // Pin the selected rules through delay-end logging, even if the watcher replaces them.
+        const auto snapshot = updates_ ? updates_->get() : nullptr;
+        const auto &runtime = updates_ ? snapshot : runtime_;
+        if (!runtime) {
             return call();
         }
-        const auto outcome = runtime_->evaluate(method, operation);
+        const auto outcome = runtime->evaluate(method, operation);
         if (outcome.status) {
             // Core drops these resources even on failure. An injected success simulates
             // cleanup claimed but never performed.
@@ -286,7 +291,7 @@ private:
         }
         const auto status = call();
         if (outcome.delayRule) {
-            runtime_->logDelayEnd(*outcome.delayRule, outcome.occurrence, operation, status);
+            runtime->logDelayEnd(*outcome.delayRule, outcome.occurrence, operation, status);
         }
         return status;
     }
@@ -301,6 +306,7 @@ private:
     }
 
     std::shared_ptr<faultRuntime> runtime_;
+    std::shared_ptr<liveRuntime> updates_;
     // Own the genuine engine and invoke its deleter on destruction or constructor failure.
     engine_ptr_t engine_;
 };

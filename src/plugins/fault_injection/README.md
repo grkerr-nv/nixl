@@ -48,10 +48,10 @@ Use `debugoptimized` for this discovery path: debug builds may prioritize their
 generated `pluginlist` over `NIXL_PLUGIN_DIR`. Statically built-in backends also
 bypass dynamic discovery. Keep the framework's backend selection as `UCX`.
 
-Core caches loaded plugins. Start a fresh process after changing fault rules,
-`real_plugin_path` (including aliases), or `NIXL_PLUGIN_UCX_DEEPBIND`. Creating
-another agent does not reload configuration or reset injection counters.
-In-process proxy unload/reinitialization is unsupported for harness runs.
+Core caches loaded plugins. By default, start a fresh process after editing the
+configuration. To update rules in a running worker, enable [live reload](#live-reload)
+before startup. Changes to the backend library or its deep-binding policy still
+require a process restart.
 
 The current [vLLM testing path](../../../contrib/README.vllm-fault-injection.md)
 uses one proxied UCX backend per process and does not require in-process
@@ -97,7 +97,7 @@ An injected error on `deregisterMem`, `disconnect`, or `unloadMD` runs the genui
 call first, so the resource is released while the caller still sees the
 failure. A non-error status on those suppresses the call as usual, which is
 how to inject cleanup that was claimed but never performed.
-Engines share one evaluator per initialized plugin lifetime. Creating another
+Engines share one evaluator for the active configuration. Creating another
 engine does not restart the counts. Status injection leaves output arguments
 unchanged and fabricates no metadata, memory views, or request handles. Because
 it cannot write one, the parser rejects `NIXL_SUCCESS` and `NIXL_IN_PROG` for
@@ -127,7 +127,7 @@ replay the sampled occurrences. String values are quoted and escaped. The digest
 is an Abseil CRC32C checksum of the original TOML bytes for run correlation, not
 a cryptographic integrity check.
 
-The proxy reads configuration once per initialized lifetime. Matching calls to
+Matching calls to
 `nixl_plugin_init` and `nixl_plugin_fini` share that state. Genuine engines retain
 their plugin until their destruction, including after proxy finalization.
 Matching initialization/finalization calls own the callback state explicitly,
@@ -162,6 +162,31 @@ Retarget by changing the discovery symlink to `libplugin_<backend>.so` and
 `real_plugin_path`; the proxy library needs no rebuild. The symlink name must
 match the genuine backend name: engine creation rejects a genuine plugin whose
 name differs from the one core looked up.
+
+## Live reload
+
+Set `NIXL_FAULT_CONFIG_RELOAD=true` before starting the worker. The proxy installs
+one Linux inotify watch on the directory containing `NIXL_FAULT_CONFIG_FILE`.
+Existing engines, including those started with `rules = []`, use the next valid
+configuration. Reloading `rules = []` disarms injection. File I/O and TOML parsing
+run on the watcher thread.
+
+Write a complete TOML file and rename it over the configured filename in the same
+directory. Closing an in-place write also triggers reload. Each accepted change
+starts fresh occurrence counters and sampling state. Rewriting identical bytes
+preserves that state. A call already evaluating a rule finishes with its original
+configuration, including any delay. An invalid replacement or a change to
+`real_plugin_path` leaves the last good rules active.
+
+For containers, mount the directory so the replacement is visible. For Kubernetes,
+mount the full ConfigMap volume. The watcher reopens the configured path when
+kubelet swaps `..data`. A ConfigMap `subPath` mount does not receive updates.
+Each worker logs `event=nixl_fault_config` with the accepted digest. Wait for
+each worker's digest before sending a request that depends on the new rules.
+
+Keep the watched directory mounted at the same path. If the directory watch is
+lost, the proxy logs an error and keeps the active rules until restart. Remote
+writes on a network filesystem may produce no local inotify event.
 
 ## Forwarding helper
 

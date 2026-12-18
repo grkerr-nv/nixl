@@ -209,7 +209,11 @@ To fail more reads, add `count` or `probability`; see
 Choose `NIXL_WRITE` if the tested connector uses writes. A successful request
 alone does not prove the rule fired; the `event=nixl_fault_injection` record is
 the proof. Each worker counts independently.
-Restart workers after changing the configuration. The file is read once.
+For live edits, set `NIXL_FAULT_CONFIG_RELOAD=true` on the workers and bind-mount
+a directory containing `fault.toml` at `/etc/nixl`. Replace the file inside that
+directory and wait for each worker to log the new config digest. See
+[live reload](../src/plugins/fault_injection/README.md#live-reload) for Kubernetes mounts.
+With the single-file mount above, restart the workers to pick up a replacement.
 `NIXL_PLUGIN_DIR` is set in the image, so an overridden entrypoint, a replaced
 command, and `docker exec` all still select the proxy. Setting `NIXL_PLUGIN_DIR`
 from outside overrides that selection silently, leaving the genuine backend in

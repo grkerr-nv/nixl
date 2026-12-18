@@ -54,6 +54,7 @@ forwarding_interface_check = custom_target('check_forwarding_engine_interface',
 
 fault_proxy = shared_library('nixl_fault_proxy',
     'proxy_plugin.cpp',
+    'config_watcher.cpp',
     include_directories: [nixl_inc_dirs, utils_inc_dirs],
     dependencies: [nixl_plugin_loader_dep, nixl_fault_config_dep],
     link_depends: forwarding_interface_check,
