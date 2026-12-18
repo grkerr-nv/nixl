@@ -107,9 +107,9 @@ To delay the first write, replace the `status` line with `delay_ms = 250`.
 The same repetition settings apply. For example, add `probability = 0.25` to
 give each write a 25% chance of a delay. For each selected write, the proxy
 blocks the calling thread for at least 250 ms before invoking `postXfer`
-and passes through the backend's status and outputs. Core holds the
-agent lock across some backend calls, so in a thread-safe agent a delay there
-also stalls other agent threads; see [delay rules](fault_config.md#delay-rules).
+and passes through the backend's status and outputs. Core holds the agent
+lock during `postXfer`, so the delay can also make other agent threads wait.
+See [delays and the agent lock](fault_config.md#delays-and-the-agent-lock).
 
 Set `NIXL_LOG_LEVEL=INFO` before starting the process to capture configuration,
 rule, and injection records. `NIXL_LOG_FILE` can also mirror them to a file.
