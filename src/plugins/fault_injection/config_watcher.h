@@ -21,6 +21,7 @@
 #include "fault_runtime.h"
 #include "common/scoped_fd.h"
 
+#include <string_view>
 #include <thread>
 
 namespace nixl::fault {
@@ -42,6 +43,15 @@ public:
 private:
     void
     run();
+
+    [[nodiscard]] bool
+    waitForEvents() const;
+
+    [[nodiscard]] bool
+    readConfigChange(std::string_view filename) const;
+
+    void
+    tryReload();
 
     const std::filesystem::path path_;
     std::shared_ptr<liveRuntime> updates_;

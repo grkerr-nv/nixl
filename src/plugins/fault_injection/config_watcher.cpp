@@ -70,54 +70,69 @@ configWatcher::~configWatcher() {
 
 void
 configWatcher::run() {
-    pollfd fds[] = {{stop_.get(), POLLIN, 0}, {events_.get(), POLLIN, 0}};
     const auto filename = path_.filename().string();
+    while (waitForEvents()) {
+        if (readConfigChange(filename)) {
+            tryReload();
+        }
+    }
+}
+
+bool
+configWatcher::waitForEvents() const {
+    pollfd fds[] = {{stop_.get(), POLLIN, 0}, {events_.get(), POLLIN, 0}};
+    while (poll(fds, 2, -1) < 0) {
+        if (errno != EINTR) {
+            throw std::system_error(errno, std::generic_category(), "poll");
+        }
+    }
+    if (fds[0].revents) {
+        return false;
+    }
+    if (!(fds[1].revents & POLLIN)) {
+        throw std::runtime_error("inotify descriptor unavailable");
+    }
+    return true;
+}
+
+bool
+configWatcher::readConfigChange(std::string_view filename) const {
     // Batch several events per read and always fit one with a maximum-length filename.
     constexpr size_t event_buffer_bytes = 4096;
     static_assert(event_buffer_bytes >= sizeof(inotify_event) + NAME_MAX + 1);
     alignas(inotify_event) char event_buffer[event_buffer_bytes];
-    for (;;) {
-        if (poll(fds, 2, -1) < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            throw std::system_error(errno, std::generic_category(), "poll");
+
+    const auto count = read(events_.get(), event_buffer, sizeof(event_buffer));
+    if (count < 0 && errno == EINTR) {
+        return false;
+    }
+    if (count < 0) {
+        throw std::system_error(errno, std::generic_category(), "read inotify events");
+    }
+
+    bool changed = false;
+    for (ssize_t offset = 0; offset < count;) {
+        const auto &event = *reinterpret_cast<const inotify_event *>(event_buffer + offset);
+        if (event.mask & (IN_IGNORED | IN_DELETE_SELF | IN_MOVE_SELF | IN_UNMOUNT)) {
+            throw std::runtime_error("watched directory moved or disappeared");
         }
-        if (fds[0].revents) {
-            return;
+        // Kubelet replaces ..data to publish all files in a ConfigMap together.
+        if ((event.mask & IN_Q_OVERFLOW) ||
+            (event.len && (filename == event.name || std::string_view(event.name) == "..data"))) {
+            changed = true;
         }
-        if (!(fds[1].revents & POLLIN)) {
-            throw std::runtime_error("inotify descriptor unavailable");
-        }
-        const auto count = read(events_.get(), event_buffer, sizeof(event_buffer));
-        if (count < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            throw std::system_error(errno, std::generic_category(), "read inotify events");
-        }
-        bool changed = false;
-        for (ssize_t offset = 0; offset < count;) {
-            const auto &event = *reinterpret_cast<const inotify_event *>(event_buffer + offset);
-            if (event.mask & (IN_IGNORED | IN_DELETE_SELF | IN_MOVE_SELF | IN_UNMOUNT)) {
-                throw std::runtime_error("watched directory moved or disappeared");
-            }
-            // Kubelet replaces ..data to publish all files in a ConfigMap together.
-            if ((event.mask & IN_Q_OVERFLOW) ||
-                (event.len &&
-                 (filename == event.name || std::string_view(event.name) == "..data"))) {
-                changed = true;
-            }
-            offset += sizeof(event) + event.len;
-        }
-        if (changed) {
-            try {
-                updates_->reload(faultConfig::load(path_));
-            }
-            catch (const std::exception &error) {
-                NIXL_WARN << "Rejected fault config reload for " << path_ << ": " << error.what();
-            }
-        }
+        offset += sizeof(event) + event.len;
+    }
+    return changed;
+}
+
+void
+configWatcher::tryReload() {
+    try {
+        updates_->reload(faultConfig::load(path_));
+    }
+    catch (const std::exception &error) {
+        NIXL_WARN << "Rejected fault config reload for " << path_ << ": " << error.what();
     }
 }
 
