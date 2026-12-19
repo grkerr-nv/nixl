@@ -373,6 +373,40 @@ TEST_F(proxyPluginTest, ReloadsRulesInAnExistingEngine) {
     EXPECT_TRUE(waitForReload([&] { return connect() == NIXL_SUCCESS; }));
 }
 
+TEST_F(proxyPluginTest, TargetsTheNextReadFromOnePeerAfterReload) {
+    env_.addVar("NIXL_FAULT_CONFIG_RELOAD", "true");
+    auto *plugin = initialize();
+    ASSERT_NE(plugin, nullptr);
+    gtest::LogMessageCounter created("event=nixl_fault_engine local_agent=\"local\"");
+    auto engine = std::unique_ptr<nixlBackendEngine, void (*)(nixlBackendEngine *)>(
+        plugin->create_engine(&params_), plugin->destroy_engine);
+    ASSERT_NE(engine, nullptr);
+    EXPECT_EQ(created.count(), 1U);
+
+    gtest::LogMessageCounter loaded("event=nixl_fault_config experiment_id=\"target\"");
+    gtest::LogMessageCounter injected(
+        "peer=\"A\" method=postXfer operation=NIXL_READ occurrence=1");
+    writeConfig("[fault_injection]\nschema_version = 1\nexperiment_id = 'target'\n"
+                "real_plugin_path = '" +
+                std::string(LOADER_FIXTURE_PATH) +
+                "'\n[[fault_injection.rules]]\nid = 'first-A'\nmethod = 'postXfer'\n"
+                "operation = 'NIXL_READ'\npeer = 'A'\ninject_on_occurrence = 1\n"
+                "status = 'NIXL_ERR_BACKEND'\n");
+    ASSERT_TRUE(waitForReload([&] { return loaded.count() == 1; }));
+
+    nixl_meta_dlist_t local(DRAM_SEG), remote(DRAM_SEG);
+    nixlBackendReqH request;
+    nixlBackendReqH *handle = &request;
+    EXPECT_CALL(*genuine_, postXfer(NIXL_WRITE, _, _, "A", _, _)).WillOnce(Return(NIXL_SUCCESS));
+    EXPECT_CALL(*genuine_, postXfer(NIXL_READ, _, _, "B", _, _)).WillOnce(Return(NIXL_SUCCESS));
+    EXPECT_CALL(*genuine_, postXfer(NIXL_READ, _, _, "A", _, _)).WillOnce(Return(NIXL_SUCCESS));
+    EXPECT_EQ(engine->postXfer(NIXL_WRITE, local, remote, "A", handle), NIXL_SUCCESS);
+    EXPECT_EQ(engine->postXfer(NIXL_READ, local, remote, "B", handle), NIXL_SUCCESS);
+    EXPECT_EQ(engine->postXfer(NIXL_READ, local, remote, "A", handle), NIXL_ERR_BACKEND);
+    EXPECT_EQ(engine->postXfer(NIXL_READ, local, remote, "A", handle), NIXL_SUCCESS);
+    EXPECT_EQ(injected.count(), 1U);
+}
+
 TEST_F(proxyPluginTest, FollowsConfigMapDataSymlinkOnReplacement) {
     const auto first = directory_ / "..first";
     const auto second = directory_ / "..second";

@@ -137,6 +137,12 @@ replays the same occurrences when configured. `event=nixl_fault_double_claim`
 warns that one call matched two rules and only one action ran, which means
 the run is not measuring what the configuration describes.
 
+Each successful proxy engine creation logs `event=nixl_fault_engine` with
+`local_agent`. To fail reads from one prefill worker, use its current agent name
+as `peer` in a read rule on the decode worker. See
+[targeting a peer](../src/plugins/fault_injection/README.md#targeting-a-peer).
+Injection records include the actual `peer` for calls that carry one.
+
 The image also mirrors these records to a file. `NIXL_LOG_FILE` is set to
 `/var/log/nixl/nixl-fault-%h-%p.log`, where `%h` is the container's hostname and
 `%p` the process id, so each of vLLM's processes — the API server and one worker
