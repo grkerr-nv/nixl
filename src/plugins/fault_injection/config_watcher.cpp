@@ -18,6 +18,7 @@
 #include "config_watcher.h"
 #include "common/nixl_log.h"
 
+#include <array>
 #include <cerrno>
 #include <climits>
 #include <poll.h>
@@ -80,16 +81,21 @@ configWatcher::run() {
 
 bool
 configWatcher::waitForEvents() const {
-    pollfd fds[] = {{stop_.get(), POLLIN, 0}, {events_.get(), POLLIN, 0}};
-    while (poll(fds, 2, -1) < 0) {
+    constexpr size_t shutdown_index = 0;
+    constexpr size_t inotify_index = 1;
+    std::array<pollfd, 2> fds{};
+    fds[shutdown_index] = {stop_.get(), POLLIN, 0};
+    fds[inotify_index] = {events_.get(), POLLIN, 0};
+
+    while (poll(fds.data(), fds.size(), -1) < 0) {
         if (errno != EINTR) {
             throw std::system_error(errno, std::generic_category(), "poll");
         }
     }
-    if (fds[0].revents) {
+    if (fds[shutdown_index].revents) {
         return false;
     }
-    if (!(fds[1].revents & POLLIN)) {
+    if (!(fds[inotify_index].revents & POLLIN)) {
         throw std::runtime_error("inotify descriptor unavailable");
     }
     return true;
