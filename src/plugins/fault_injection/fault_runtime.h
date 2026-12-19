@@ -75,7 +75,7 @@ public:
         return current_;
     }
 
-    // Only the watcher publishes. Engines continue using their snapshot while a reload parses.
+    // Call from one thread only.
     void
     reload(faultConfig config);
 

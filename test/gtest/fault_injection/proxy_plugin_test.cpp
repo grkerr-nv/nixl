@@ -21,6 +21,8 @@
 #include "../common.h"
 #include "../mocks/gmock_engine.h"
 
+#include <absl/log/globals.h>
+#include <absl/log/log_sink_registry.h>
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -28,7 +30,9 @@
 #include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <sys/stat.h>
 #include <thread>
@@ -284,6 +288,46 @@ waitForReload(Predicate ready) {
     return true;
 }
 
+// Calls the engine on the thread that logs a matching record.
+class logProbe : private absl::LogSink {
+public:
+    logProbe(std::string needle, std::function<nixl_status_t()> call)
+        : needle_(std::move(needle)),
+          call_(std::move(call)),
+          minLogLevel_(absl::MinLogLevel()) {
+        absl::SetMinLogLevel(absl::LogSeverityAtLeast::kInfo);
+        absl::AddLogSink(this);
+    }
+
+    ~logProbe() override {
+        absl::RemoveLogSink(this);
+        absl::SetMinLogLevel(minLogLevel_);
+    }
+
+    [[nodiscard]] std::vector<nixl_status_t>
+    getStatuses() const {
+        const std::lock_guard lock(mutex_);
+        return statuses_;
+    }
+
+private:
+    void
+    Send(const absl::LogEntry &entry) override {
+        if (entry.text_message().find(needle_) == std::string_view::npos) {
+            return;
+        }
+        const auto status = call_();
+        const std::lock_guard lock(mutex_);
+        statuses_.push_back(status);
+    }
+
+    const std::string needle_;
+    const std::function<nixl_status_t()> call_;
+    const absl::LogSeverityAtLeast minLogLevel_;
+    mutable std::mutex mutex_;
+    std::vector<nixl_status_t> statuses_;
+};
+
 TEST_F(proxyPluginTest, ReloadsRulesInAnExistingEngine) {
     env_.addVar("NIXL_FAULT_CONFIG_RELOAD", "true");
     auto *plugin = initialize();
@@ -299,11 +343,15 @@ TEST_F(proxyPluginTest, ReloadsRulesInAnExistingEngine) {
     const std::string armed = header + "real_plugin_path = '" + LOADER_FIXTURE_PATH +
         "'\n[[fault_injection.rules]]\nid = 'connect'\nmethod = 'connect'\n"
         "inject_on_occurrence = 1\nmatch_all_calls = true\nstatus = 'NIXL_ERR_BACKEND'\n";
+    // Operators wait for this record, so the new rules must be active when it appears.
+    const logProbe accepted("event=nixl_fault_config experiment_id=\"reload\"", connect);
     const auto replacement = directory_ / "next.toml";
     std::ofstream(replacement) << armed;
     std::filesystem::rename(replacement, configPath_);
-    ASSERT_TRUE(waitForReload([&] { return connect() == NIXL_ERR_BACKEND; }));
+    ASSERT_TRUE(waitForReload([&] { return !accepted.getStatuses().empty(); }));
+    EXPECT_EQ(accepted.getStatuses(), std::vector<nixl_status_t>{NIXL_ERR_BACKEND});
 
+    // The ignore guards below count only when a problem counter is installed.
     gtest::LogProblemCounter logs;
     gtest::LogIgnoreGuard rejected("Rejected fault config reload");
     writeConfig("invalid TOML !");
@@ -319,6 +367,7 @@ TEST_F(proxyPluginTest, ReloadsRulesInAnExistingEngine) {
     std::filesystem::rename(replacement, configPath_);
     ASSERT_TRUE(waitForReload([&] { return special_file.getIgnoredCount() >= 1; }));
     EXPECT_EQ(connect(), NIXL_ERR_BACKEND);
+    EXPECT_EQ(accepted.getStatuses().size(), 1U);
     std::filesystem::remove(configPath_);
     writeConfig();
     EXPECT_TRUE(waitForReload([&] { return connect() == NIXL_SUCCESS; }));
