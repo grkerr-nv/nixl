@@ -19,6 +19,7 @@
 #include "common/nixl_log.h"
 
 #include <cerrno>
+#include <climits>
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
@@ -71,7 +72,10 @@ void
 configWatcher::run() {
     pollfd fds[] = {{stop_.get(), POLLIN, 0}, {events_.get(), POLLIN, 0}};
     const auto filename = path_.filename().string();
-    alignas(inotify_event) char buffer[4096];
+    // Batch several events per read and always fit one with a maximum-length filename.
+    constexpr size_t event_buffer_bytes = 4096;
+    static_assert(event_buffer_bytes >= sizeof(inotify_event) + NAME_MAX + 1);
+    alignas(inotify_event) char event_buffer[event_buffer_bytes];
     for (;;) {
         if (poll(fds, 2, -1) < 0) {
             if (errno == EINTR) {
@@ -85,7 +89,7 @@ configWatcher::run() {
         if (!(fds[1].revents & POLLIN)) {
             throw std::runtime_error("inotify descriptor unavailable");
         }
-        const auto count = read(events_.get(), buffer, sizeof(buffer));
+        const auto count = read(events_.get(), event_buffer, sizeof(event_buffer));
         if (count < 0) {
             if (errno == EINTR) {
                 continue;
@@ -94,7 +98,7 @@ configWatcher::run() {
         }
         bool changed = false;
         for (ssize_t offset = 0; offset < count;) {
-            const auto &event = *reinterpret_cast<const inotify_event *>(buffer + offset);
+            const auto &event = *reinterpret_cast<const inotify_event *>(event_buffer + offset);
             if (event.mask & (IN_IGNORED | IN_DELETE_SELF | IN_MOVE_SELF | IN_UNMOUNT)) {
                 throw std::runtime_error("watched directory moved or disappeared");
             }
