@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace nixl::fault {
@@ -48,13 +49,16 @@ public:
 
     /** If a rule fires, log it, then sleep for a delay or return the status to inject. */
     [[nodiscard]] faultOutcome
-    evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation);
+    evaluate(backend_method_t method,
+             std::optional<nixl_xfer_op_t> operation,
+             std::string_view peer);
 
     /** Record that a delayed call reached the backend and what the backend returned. */
     void
     logDelayEnd(const faultRule &rule,
                 uint64_t occurrence,
                 std::optional<nixl_xfer_op_t> operation,
+                std::string_view peer,
                 nixl_status_t backend_status) const;
 
     /** Log the nixl_fault_config record and one nixl_fault_rule record per rule. */
