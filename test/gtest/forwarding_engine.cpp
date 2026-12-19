@@ -718,4 +718,39 @@ delay_ms = 1
     EXPECT_NE(same.getDigest(), runtime->getConfig().getDigest());
 }
 
+TEST_F(ForwardingEngineTest, LogsTheCallPeerForARuleWithoutPeer) {
+    const auto runtime = makeRuntime(R"([[fault_injection.rules]]
+id = "slow-connect"
+method = "connect"
+inject_on_occurrence = 1
+delay_ms = 1
+)");
+    auto engine = makeEngine();
+    EXPECT_CALL(*engine, connect("B")).WillOnce(Return(NIXL_SUCCESS));
+    forwardingEngine wrapper(&params, std::move(engine), runtime);
+    const auto previous_min = absl::MinLogLevel();
+    const auto previous_stderr = absl::StderrThreshold();
+    absl::SetMinLogLevel(absl::LogSeverityAtLeast::kInfo);
+    absl::SetStderrThreshold(absl::LogSeverityAtLeast::kInfo);
+    testing::internal::CaptureStderr();
+    runtime->logConfiguration();
+    EXPECT_EQ(wrapper.connect("B"), NIXL_SUCCESS);
+    const auto log = testing::internal::GetCapturedStderr();
+    absl::SetMinLogLevel(previous_min);
+    absl::SetStderrThreshold(previous_stderr);
+
+    const auto record = [&log](std::string_view event) {
+        const auto start = log.find(event);
+        return start == std::string::npos ? std::string() :
+                                            log.substr(start, log.find('\n', start) - start);
+    };
+    // The rule record has no peer field.
+    EXPECT_NE(record("event=nixl_fault_rule").find("rule_id=\"slow-connect\" method=connect"),
+              std::string::npos);
+    EXPECT_NE(record("event=nixl_fault_injection").find("peer=\"B\" method=connect"),
+              std::string::npos);
+    EXPECT_NE(record("event=nixl_fault_delay_end").find("peer=\"B\" method=connect"),
+              std::string::npos);
+}
+
 } // namespace
