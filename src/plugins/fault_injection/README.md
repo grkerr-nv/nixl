@@ -115,17 +115,19 @@ See [delays and the agent lock](fault_config.md#delays-and-the-agent-lock).
 
 Set `NIXL_LOG_LEVEL=INFO` before starting the process to capture configuration,
 rule, and injection records. `NIXL_LOG_FILE` can also mirror them to a file.
-Each record carries `experiment_id` and `config_digest`. Rule records repeat
-each rule under its configuration keys: `rule_id`, `method`, the configured
+These records carry `experiment_id` and `config_digest`. Rule records include
+`rule_id`, `method`, the configured
 `operation`, `inject_on_occurrence`, `count` or `probability`, and either
-`status` or `delay_ms`.
+`status` or `delay_ms`. A rule targeting one agent also records its `peer`.
 `match_all_calls` appears as `probability=1`. Injection records carry `rule_id`,
 `method`, the actual `operation`, the matching call number that fired as
 `occurrence`, and either `status` or `delay_ms`. Join them to rule records on
 `rule_id`. A delay logs an injection at the start and `event=nixl_fault_delay_end`
-with the same fields plus `backend_status` when the backend returns. When a rule
-samples, the configuration record adds `seed`; set it in the configuration to
-replay the sampled occurrences. String values are quoted and escaped. The digest
+with the same fields plus `backend_status` when the backend returns. For methods
+that receive a peer, both records include the actual `peer` even when the rule
+matches every peer. When a rule samples, the configuration record adds `seed`.
+Set it in the configuration to replay the sampled occurrences. String values
+are quoted and escaped. The digest
 is an Abseil CRC32C checksum of the original TOML bytes for run correlation, not
 a cryptographic integrity check.
 
@@ -196,6 +198,34 @@ lost, the proxy logs an error and keeps the active rules until restart. Remote
 writes on a network filesystem may produce no local inotify event. The last
 `nixl_plugin_fini` stops the watcher. An engine that outlives it keeps its last
 rules.
+
+## Targeting a peer
+
+With `NIXL_LOG_LEVEL=INFO`, the proxy logs `event=nixl_fault_engine` once per
+successfully created engine. Read `local_agent` from the target worker's log
+to discover its current NIXL agent name. After a restart, check the name again.
+
+For example, suppose a decode worker reads from prefill workers A and B.
+If A logs `local_agent="a17f"`, add this rule to the **decode worker's**
+configuration after warmup. Use the full name from the log.
+
+```toml
+[[fault_injection.rules]]
+id = "fail-next-read-from-a"
+method = "postXfer"
+operation = "NIXL_READ"
+peer = "a17f"
+inject_on_occurrence = 1
+status = "NIXL_ERR_BACKEND"
+```
+
+Wait for the decoder to [accept the update](#live-reload). A read from B
+passes through without consuming the rule. The next read from A fails and
+logs `peer="a17f"`. Subsequent reads from A pass through.
+
+Each proxy process counts independently. For one failure across multiple
+ranks, target one initiating process and one remote agent. See the
+[peer matching rules](fault_config.md#peer-matching) for supported methods.
 
 ## Forwarding helper
 

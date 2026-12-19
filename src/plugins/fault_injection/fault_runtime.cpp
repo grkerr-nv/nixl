@@ -18,6 +18,8 @@
 #include "fault_runtime.h"
 #include "common/nixl_log.h"
 
+#include <absl/strings/escaping.h>
+
 #include <array>
 #include <charconv>
 #include <iomanip>
@@ -47,16 +49,21 @@ namespace {
         const faultConfig &config;
         const faultRule &rule;
         std::optional<nixl_xfer_op_t> operation;
+        std::string_view peer;
         std::optional<uint64_t> occurrence = std::nullopt; // Empty for rule records.
     };
 
-    // Streams directly into the log line, so an injection builds no intermediate string.
+    // Runtime agent names can contain control characters, unlike validated TOML strings.
     std::ostream &
     operator<<(std::ostream &out, const ruleFields &fields) {
         const auto &rule = fields.rule;
         out << "experiment_id=" << std::quoted(fields.config.getExperimentId())
-            << " config_digest=" << fields.config.getDigest() << " rule_id=" << std::quoted(rule.id)
-            << " method=" << methodName(rule.method) << " operation="
+            << " config_digest=" << fields.config.getDigest()
+            << " rule_id=" << std::quoted(rule.id);
+        if (!fields.peer.empty()) {
+            out << " peer=\"" << absl::Utf8SafeCEscape(fields.peer) << '"';
+        }
+        out << " method=" << methodName(rule.method) << " operation="
             << (fields.operation ? operationName(*fields.operation) :
                                    (carriesOperation(rule.method) ? "any" : "none"));
         if (fields.occurrence) {
@@ -86,18 +93,22 @@ faultRuntime::logConfiguration() const {
               << " rule_count=" << config_.getRules().size()
               << (seed ? " seed=" + std::to_string(*seed) : std::string());
     for (const auto &rule : config_.getRules()) {
-        NIXL_INFO << "event=nixl_fault_rule " << ruleFields{config_, rule, rule.operation};
+        const std::string_view peer = rule.peer ? *rule.peer : std::string_view{};
+        NIXL_INFO << "event=nixl_fault_rule " << ruleFields{config_, rule, rule.operation, peer};
     }
 }
 
 faultOutcome
-faultRuntime::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation) {
+faultRuntime::evaluate(backend_method_t method,
+                       std::optional<nixl_xfer_op_t> operation,
+                       std::string_view peer) {
     uint64_t occurrence = 0;
-    const auto *rule = evaluator_.evaluate(method, operation, &occurrence);
+    const auto *rule = evaluator_.evaluate(method, operation, &occurrence, peer);
     if (!rule) {
         return {};
     }
-    NIXL_INFO << "event=nixl_fault_injection " << ruleFields{config_, *rule, operation, occurrence};
+    NIXL_INFO << "event=nixl_fault_injection "
+              << ruleFields{config_, *rule, operation, peer, occurrence};
     if (const auto *delay = std::get_if<std::chrono::milliseconds>(&rule->action)) {
         std::this_thread::sleep_for(*delay);
         return {std::nullopt, rule, occurrence};
@@ -109,8 +120,10 @@ void
 faultRuntime::logDelayEnd(const faultRule &rule,
                           uint64_t occurrence,
                           std::optional<nixl_xfer_op_t> operation,
+                          std::string_view peer,
                           nixl_status_t backend_status) const {
-    NIXL_INFO << "event=nixl_fault_delay_end " << ruleFields{config_, rule, operation, occurrence}
+    NIXL_INFO << "event=nixl_fault_delay_end "
+              << ruleFields{config_, rule, operation, peer, occurrence}
               << " backend_status=" << statusName(backend_status);
 }
 

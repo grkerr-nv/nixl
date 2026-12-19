@@ -22,6 +22,8 @@
 #include "common/configuration.h"
 #include "common/nixl_log.h"
 
+#include <absl/strings/escaping.h>
+
 #include <atomic>
 #include <filesystem>
 #include <memory>
@@ -159,11 +161,16 @@ createEngine(const nixlBackendInitParams *params) {
                                         "' but real_plugin_path provides '" +
                                         owner->loader.getName() + "'");
         }
-        return new nixl::fault::forwardingEngine(params,
-                                                 owner->loader.createEngine(params),
-                                                 owner->runtime,
-                                                 owner->watcher ? owner->watcher->getUpdates() :
-                                                                  nullptr);
+        auto engine = std::make_unique<nixl::fault::forwardingEngine>(
+            params,
+            owner->loader.createEngine(params),
+            owner->runtime,
+            owner->watcher ? owner->watcher->getUpdates() : nullptr);
+        if (!engine->getInitErr()) {
+            NIXL_INFO << "event=nixl_fault_engine local_agent=\""
+                      << absl::Utf8SafeCEscape(params->localAgent) << '"';
+        }
+        return engine.release();
     });
 }
 

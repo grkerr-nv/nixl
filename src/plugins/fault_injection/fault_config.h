@@ -91,12 +91,13 @@ operationName(nixl_xfer_op_t operation);
 /** A validated rule definition. Occurrence counters belong to the runtime evaluator.
  *
  * Rules within one configuration never overlap, so at most one rule fires on any call and
- * the evaluator needs no precedence order. An omitted operation matches both directions.
+ * the evaluator needs no precedence order. Omitted operation and peer fields match any value.
  */
 struct faultRule {
     std::string id;
     backend_method_t method{};
     std::optional<nixl_xfer_op_t> operation;
+    std::optional<std::string> peer;
     uint64_t injectOnOccurrence{};
     std::variant<nixl_status_t, std::chrono::milliseconds> action;
     uint64_t count = 1;
@@ -104,6 +105,14 @@ struct faultRule {
 
     bool
     operator==(const faultRule &) const = default;
+
+    /** Whether a single call can advance both rules' counters. */
+    [[nodiscard]] bool
+    sharesCallsWith(const faultRule &other) const {
+        return method == other.method &&
+            (!operation || !other.operation || operation == other.operation) &&
+            (!peer || !other.peer || peer == other.peer);
+    }
 
     [[nodiscard]] bool
     samples() const {

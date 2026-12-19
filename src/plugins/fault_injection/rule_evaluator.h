@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <mutex>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -55,6 +56,7 @@ public:
      * Pass the operation the call carried, or std::nullopt for the methods that take none;
      * carriesOperation(method) says which, and the pairing is not optional because a
      * missing operation silently matches no rule.
+     * Pass the remote agent name for calls that take a peer directly.
      * Every matching rule advances, including when another rule fires on this call, so an
      * occurrence counts calls made rather than calls the genuine backend ran.
      * On injection, occurrence receives the matching call number if supplied.
@@ -63,7 +65,8 @@ public:
     [[nodiscard]] const faultRule *
     evaluate(backend_method_t method,
              std::optional<nixl_xfer_op_t> operation,
-             uint64_t *occurrence = nullptr);
+             uint64_t *occurrence = nullptr,
+             std::string_view peer = {});
 
     /** The configured or drawn sampling seed, or nullopt when no rule samples. */
     [[nodiscard]] std::optional<uint64_t>
