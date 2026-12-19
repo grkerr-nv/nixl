@@ -30,6 +30,7 @@
 #include <iomanip>
 #include <initializer_list>
 #include <limits>
+#include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -375,6 +376,23 @@ statusName(nixl_status_t status) {
 std::string_view
 operationName(nixl_xfer_op_t operation) {
     return symbolName(operation, operations);
+}
+
+std::ostream &
+operator<<(std::ostream &out, const tomlQuoted &quoted) {
+    out << '"';
+    for (const char character : quoted.value) {
+        const auto byte = static_cast<unsigned char>(character);
+        if (character == '"' || character == '\\') {
+            out << '\\' << character;
+        } else if (byte < 0x20 || byte == 0x7F) {
+            constexpr std::string_view hex = "0123456789ABCDEF";
+            out << "\\u00" << hex[byte >> 4] << hex[byte & 0xF];
+        } else {
+            out << character;
+        }
+    }
+    return out << '"';
 }
 
 faultConfig
