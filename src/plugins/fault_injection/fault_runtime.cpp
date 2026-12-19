@@ -53,7 +53,6 @@ namespace {
         std::optional<uint64_t> occurrence = std::nullopt; // Empty for rule records.
     };
 
-    // Runtime agent names can contain control characters, unlike validated TOML strings.
     std::ostream &
     operator<<(std::ostream &out, const ruleFields &fields) {
         const auto &rule = fields.rule;
@@ -61,6 +60,7 @@ namespace {
             << " config_digest=" << fields.config.getDigest()
             << " config_generation=" << fields.generation << " rule_id=" << std::quoted(rule.id);
         if (!fields.peer.empty()) {
+            // Runtime agent names can contain control characters, unlike validated TOML strings.
             out << " peer=\"" << absl::Utf8SafeCEscape(fields.peer) << '"';
         }
         out << " method=" << methodName(rule.method) << " operation="

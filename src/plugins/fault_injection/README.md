@@ -121,22 +121,21 @@ change, including a return to an earlier configuration. Identical rewrites and
 rejected updates leave it unchanged.
 
 Rule records include
-`rule_id`, `method`, the configured
-`operation`, `inject_on_occurrence`, `count` or `probability`, and either
-`status` or `delay_ms`. A rule targeting one agent also records its `peer`.
-Injection records carry `rule_id`,
-`method`, the actual `operation`, the matching call number that fired as
-`occurrence`, and either `status` or `delay_ms`. Join them to rule records on
-`config_generation` and `rule_id`. Include `occurrence` to pair delays within one
-proxy lifetime.
-A delay logs an injection at the start and `event=nixl_fault_delay_end`
-with the same fields plus `backend_status` when the backend returns. For methods
-that receive a peer, both records include the actual `peer` even when the rule
-matches every peer. When a rule samples, the configuration record adds `seed`.
-Set it in the configuration to replay the sampled occurrences. String values
-are quoted and escaped. The digest
-is an Abseil CRC32C checksum of the original TOML bytes for run correlation, not
-a cryptographic integrity check.
+`rule_id`, `method`, the configured `operation`, `inject_on_occurrence`, `count`
+or `probability`, and either `status` or `delay_ms`. A rule targeting one agent
+also records its `peer`. Injection
+records carry `rule_id`, `method`, the actual `operation`, the matching call
+number that fired as `occurrence`, and either `status` or `delay_ms`. Join them
+to rule records on `config_generation` and `rule_id`. Include `occurrence` to pair
+delays within one proxy lifetime.
+A delay logs an injection at the start and
+`event=nixl_fault_delay_end` with the same fields plus `backend_status` when the
+backend returns. For methods that receive a peer, both records include the
+actual `peer` even when the rule matches every peer. When a rule samples, the
+configuration record adds `seed`. Set it in the configuration to replay the
+sampled occurrences. String values are quoted and escaped. The digest is an
+Abseil CRC32C checksum of the original TOML bytes for run correlation, not a
+cryptographic integrity check.
 
 Matching calls to `nixl_plugin_init` and `nixl_plugin_fini` share one proxy
 state. The first initialization of that state reads the configuration and loads
@@ -240,9 +239,11 @@ Wait for the decoder to [accept the update](#live-reload). A read from B
 passes through without consuming the rule. The next read from A fails and
 logs `peer="a17f"`. Subsequent reads from A pass through.
 
-Each proxy process counts independently. For one failure across multiple
-ranks, target one initiating process and one remote agent. See the
-[peer matching rules](fault_config.md#peer-matching) for supported methods.
+Each proxy process counts independently, and each process that loads the
+configuration gets the rule. A rule with `peer` fires separately in each process
+that calls that peer. To inject one fault in total, choose a peer that only one
+process calls. See the [peer matching rules](fault_config.md#peer-matching) for
+supported methods.
 
 ## Forwarding helper
 

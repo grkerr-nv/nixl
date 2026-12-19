@@ -62,15 +62,15 @@ that take none; `carriesOperation` says which, and the two must agree. A missing
 operation matches no rule and would report a clean run instead of the configured
 fault, so the pairing is asserted rather than defaulted.
 
-Each evaluator has independent counters. Only matching methods, operations, and peers
-advance them, and all matching rules advance even when another rule fires on the
-same call. An occurrence therefore counts the calls the caller made, not the calls
-the genuine backend ran: with two rules over the same calls, the earlier rule's
-injection still advances the later rule, which can reach its occurrence before the
-backend has run that many. Each occurrence belongs to one caller, even under
-contention. Pass a `uint64_t *` as the optional third argument to retrieve the
-actual occurrence when a rule fires. Pass the remote agent name as the fourth
-argument for calls that carry one, for example
+Each evaluator has independent counters. Only matching methods, operations, and
+peers advance them, and all matching rules advance even when another rule fires
+on the same call. An occurrence therefore counts the calls the caller made, not
+the calls the genuine backend ran: with two rules over the same calls, the
+earlier rule's injection still advances the later rule, which can reach its
+occurrence before the backend has run that many. Each occurrence belongs to one
+caller, even under contention. Pass a `uint64_t *` as the optional third
+argument to retrieve the actual occurrence when a rule fires. Pass the remote
+agent name as the fourth argument for calls that carry one, for example
 `evaluator.evaluate(method, NIXL_READ, nullptr, peer)`. Returned rule pointers
 remain valid until the evaluator is destroyed.
 
@@ -163,10 +163,10 @@ name. It must be a nonempty string without control characters. Omit it to
 count all peers together. Only calls matching both `operation` and `peer`
 advance the rule's counter or participate in sampling.
 
-Use `peer` with `connect`, `disconnect`, `prepXfer`, `postXfer`, `loadRemoteConnInfo`,
-`loadRemoteMD`, `genNotif`, or `estimateXferCost`. These methods receive the
-remote name directly. Other methods reject `peer`, including `checkXfer` and
-`releaseReqH`, which take opaque request handles. See the
+Use `peer` with `connect`, `disconnect`, `prepXfer`, `postXfer`,
+`loadRemoteConnInfo`, `loadRemoteMD`, `genNotif`, or `estimateXferCost`. These
+methods receive the remote name directly. Other methods reject `peer`, including
+`checkXfer` and `releaseReqH`, which take opaque request handles. See the
 [live targeting example](README.md#targeting-a-peer).
 
 ### Overlap checks

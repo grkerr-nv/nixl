@@ -123,11 +123,6 @@ Confirm the fault-proxy initialization record appears in each worker's logs:
 docker logs <container> 2>&1 | grep 'event=nixl_fault_'
 ```
 
-Each successful proxy engine creation logs `event=nixl_fault_engine` with
-`local_agent`. To [target a specific prefill worker](../src/plugins/fault_injection/README.md#targeting-a-peer),
-use its current agent name as `peer` in a read rule on the decode worker.
-The injection record includes the actual `peer` for calls that carry one.
-
 Each proxy logs `event=nixl_fault_config` at startup and on each accepted change.
 The record carries `experiment_id`, `config_digest`, `config_generation`,
 `real_plugin_path` and `rule_count`. Each `event=nixl_fault_rule` record repeats
@@ -143,6 +138,12 @@ three to pair delays within a worker's proxy lifetime. The end record includes
 replays the same occurrences when configured. `event=nixl_fault_double_claim`
 warns that one call matched two rules and only one action ran, which means
 the run is not measuring what the configuration describes.
+
+Each successful proxy engine creation logs `event=nixl_fault_engine` with
+`local_agent`. To fail reads from one prefill worker, use its current agent name
+as `peer` in a read rule on the decode worker. See
+[targeting a peer](../src/plugins/fault_injection/README.md#targeting-a-peer).
+Injection records include the actual `peer` for calls that carry one.
 
 The image also mirrors these records to a file. `NIXL_LOG_FILE` is set to
 `/var/log/nixl/nixl-fault-%h-%p.log`, where `%h` is the container's hostname and
