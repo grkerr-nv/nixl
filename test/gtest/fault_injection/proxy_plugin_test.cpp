@@ -21,6 +21,8 @@
 #include "../common.h"
 #include "../mocks/gmock_engine.h"
 
+#include <absl/log/globals.h>
+#include <absl/log/log_sink_registry.h>
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -28,8 +30,12 @@
 #include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <sys/stat.h>
+#include <thread>
 #include <vector>
 
 using loader_fixture::fixture_event_t;
@@ -266,6 +272,132 @@ TEST_F(proxyPluginTest, DelaysBeforeForwardingAndPreservesBackendResult) {
     start = steady_t::now();
     EXPECT_EQ(engine->getConnInfo(info), NIXL_SUCCESS);
     EXPECT_EQ(info, "fixture connection");
+}
+
+// File events arrive asynchronously. Wait for the engine or the diagnostic, not a fixed sleep.
+template<class Predicate>
+bool
+waitForReload(Predicate ready) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!ready()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return true;
+}
+
+// Calls the engine on the thread that logs a matching record.
+class logProbe : private absl::LogSink {
+public:
+    logProbe(std::string needle, std::function<nixl_status_t()> call)
+        : needle_(std::move(needle)),
+          call_(std::move(call)),
+          minLogLevel_(absl::MinLogLevel()) {
+        absl::SetMinLogLevel(absl::LogSeverityAtLeast::kInfo);
+        absl::AddLogSink(this);
+    }
+
+    ~logProbe() override {
+        absl::RemoveLogSink(this);
+        absl::SetMinLogLevel(minLogLevel_);
+    }
+
+    [[nodiscard]] std::vector<nixl_status_t>
+    getStatuses() const {
+        const std::lock_guard lock(mutex_);
+        return statuses_;
+    }
+
+private:
+    void
+    Send(const absl::LogEntry &entry) override {
+        if (entry.text_message().find(needle_) == std::string_view::npos) {
+            return;
+        }
+        const auto status = call_();
+        const std::lock_guard lock(mutex_);
+        statuses_.push_back(status);
+    }
+
+    const std::string needle_;
+    const std::function<nixl_status_t()> call_;
+    const absl::LogSeverityAtLeast minLogLevel_;
+    mutable std::mutex mutex_;
+    std::vector<nixl_status_t> statuses_;
+};
+
+TEST_F(proxyPluginTest, ReloadsRulesInAnExistingEngine) {
+    env_.addVar("NIXL_FAULT_CONFIG_RELOAD", "true");
+    auto *plugin = initialize();
+    ASSERT_NE(plugin, nullptr);
+    auto engine = std::unique_ptr<nixlBackendEngine, void (*)(nixlBackendEngine *)>(
+        plugin->create_engine(&params_), plugin->destroy_engine);
+    ASSERT_NE(engine, nullptr);
+    EXPECT_CALL(*genuine_, connect("peer")).WillRepeatedly(Return(NIXL_SUCCESS));
+    const auto connect = [&] { return engine->connect("peer"); };
+    ASSERT_EQ(connect(), NIXL_SUCCESS);
+
+    const std::string header = "[fault_injection]\nschema_version = 1\nexperiment_id = 'reload'\n";
+    const std::string armed = header + "real_plugin_path = '" + LOADER_FIXTURE_PATH +
+        "'\n[[fault_injection.rules]]\nid = 'connect'\nmethod = 'connect'\n"
+        "inject_on_occurrence = 1\nmatch_all_calls = true\nstatus = 'NIXL_ERR_BACKEND'\n";
+    // Operators wait for this record, so the new rules must be active when it appears.
+    const logProbe accepted("event=nixl_fault_config experiment_id=\"reload\"", connect);
+    const auto replacement = directory_ / "next.toml";
+    std::ofstream(replacement) << armed;
+    std::filesystem::rename(replacement, configPath_);
+    ASSERT_TRUE(waitForReload([&] { return !accepted.getStatuses().empty(); }));
+    EXPECT_EQ(accepted.getStatuses(), std::vector<nixl_status_t>{NIXL_ERR_BACKEND});
+
+    // The ignore guards below count only when a problem counter is installed.
+    gtest::LogProblemCounter logs;
+    gtest::LogIgnoreGuard rejected("Rejected fault config reload");
+    writeConfig("invalid TOML !");
+    ASSERT_TRUE(waitForReload([&] { return rejected.getIgnoredCount() >= 1; }));
+    EXPECT_EQ(connect(), NIXL_ERR_BACKEND);
+    gtest::LogIgnoreGuard changed_backend("Changing real_plugin_path");
+    writeConfig(header + "real_plugin_path = '/another/backend.so'\n");
+    ASSERT_TRUE(waitForReload([&] { return changed_backend.getIgnoredCount() >= 1; }));
+    EXPECT_EQ(connect(), NIXL_ERR_BACKEND);
+
+    gtest::LogIgnoreGuard special_file("Not a regular file");
+    ASSERT_EQ(mkfifo(replacement.c_str(), 0600), 0);
+    std::filesystem::rename(replacement, configPath_);
+    ASSERT_TRUE(waitForReload([&] { return special_file.getIgnoredCount() >= 1; }));
+    EXPECT_EQ(connect(), NIXL_ERR_BACKEND);
+    EXPECT_EQ(accepted.getStatuses().size(), 1U);
+    std::filesystem::remove(configPath_);
+    writeConfig();
+    EXPECT_TRUE(waitForReload([&] { return connect() == NIXL_SUCCESS; }));
+}
+
+TEST_F(proxyPluginTest, FollowsConfigMapDataSymlinkOnReplacement) {
+    const auto first = directory_ / "..first";
+    const auto second = directory_ / "..second";
+    std::filesystem::create_directory(first);
+    std::filesystem::create_directory(second);
+    std::filesystem::rename(configPath_, first / "config.toml");
+    std::filesystem::create_directory_symlink(first.filename(), directory_ / "..data");
+    std::filesystem::create_symlink("..data/config.toml", configPath_);
+    env_.addVar("NIXL_FAULT_CONFIG_RELOAD", "true");
+    auto *plugin = initialize();
+    ASSERT_NE(plugin, nullptr);
+    auto engine = std::unique_ptr<nixlBackendEngine, void (*)(nixlBackendEngine *)>(
+        plugin->create_engine(&params_), plugin->destroy_engine);
+    ASSERT_NE(engine, nullptr);
+    EXPECT_CALL(*genuine_, connect("peer")).WillRepeatedly(Return(NIXL_SUCCESS));
+
+    std::ofstream(second / "config.toml")
+        << "[fault_injection]\nschema_version = 1\nexperiment_id = 'rotated'\nreal_plugin_path = '"
+        << LOADER_FIXTURE_PATH
+        << "'\n[[fault_injection.rules]]\nid = 'once'\nmethod = 'connect'\n"
+           "inject_on_occurrence = 1\nstatus = 'NIXL_ERR_BACKEND'\n";
+    std::filesystem::create_directory_symlink(second.filename(), directory_ / "..data_tmp");
+    std::filesystem::rename(directory_ / "..data_tmp", directory_ / "..data");
+    ASSERT_TRUE(waitForReload([&] { return engine->connect("peer") == NIXL_ERR_BACKEND; }));
+    EXPECT_EQ(engine->connect("peer"), NIXL_SUCCESS);
 }
 
 TEST_F(proxyPluginTest, KeepsIdentityReadableAfterFinalization) {

@@ -20,6 +20,9 @@
 
 #include "rule_evaluator.h"
 
+#include <memory>
+#include <mutex>
+
 namespace nixl::fault {
 
 /** What the proxy must do with one evaluated call. */
@@ -31,7 +34,7 @@ struct faultOutcome {
     uint64_t occurrence = 0;
 };
 
-/** One configuration and evaluator per loaded proxy, retained by every engine. */
+/** A configuration and its evaluator, retained until calls using its rules finish. */
 class faultRuntime {
 public:
     explicit faultRuntime(faultConfig config);
@@ -59,6 +62,26 @@ public:
 private:
     const faultConfig config_;
     ruleEvaluator evaluator_;
+};
+
+/** Shared by engines with live reload enabled. Never hold the lock during a backend call. */
+class liveRuntime {
+public:
+    explicit liveRuntime(std::shared_ptr<faultRuntime> initial) : current_(std::move(initial)) {}
+
+    [[nodiscard]] std::shared_ptr<faultRuntime>
+    get() const {
+        const std::lock_guard lock(mutex_);
+        return current_;
+    }
+
+    // Call from one thread only.
+    void
+    reload(faultConfig config);
+
+private:
+    mutable std::mutex mutex_;
+    std::shared_ptr<faultRuntime> current_;
 };
 
 } // namespace nixl::fault
