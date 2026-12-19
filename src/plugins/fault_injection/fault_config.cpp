@@ -244,8 +244,8 @@ namespace {
         return rule;
     }
 
-    // A broader rule counts every call the narrower rule counts, plus possibly others.
-    // It must finish firing before the narrower rule can start.
+    // Returns why one call can fire both rules, or an empty string if it cannot.
+    // A broader rule must finish firing before a narrower rule that it contains starts.
     std::string
     overlapReason(const faultRule &rule, const faultRule &earlier) {
         if (!rule.sharesCallsWith(earlier)) {
