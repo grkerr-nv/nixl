@@ -79,9 +79,10 @@ namespace {
     bool
     matchesCall(const faultRule &rule,
                 backend_method_t method,
-                std::optional<nixl_xfer_op_t> operation) {
-        return rule.method == method &&
-            (!rule.operation.has_value() || rule.operation == operation);
+                std::optional<nixl_xfer_op_t> operation,
+                std::string_view peer) {
+        return rule.method == method && (!rule.operation || rule.operation == operation) &&
+            (!rule.peer || *rule.peer == peer);
     }
 
 } // namespace
@@ -96,9 +97,7 @@ ruleEvaluator::ruleEvaluator(const faultConfig &config) {
         // Different firing occurrences can still count the same backend calls.
         const bool shares_matching_calls =
             std::any_of(rules_.begin(), rules_.end(), [&rule](const auto &existing_state) {
-                return existing_state.rule.method == rule.method &&
-                    (!existing_state.rule.operation || !rule.operation ||
-                     existing_state.rule.operation == rule.operation);
+                return existing_state.rule.sharesCallsWith(rule);
             });
         // Record each affected method once; its counters must agree on concurrent call order.
         if (shares_matching_calls &&
@@ -114,7 +113,8 @@ ruleEvaluator::ruleEvaluator(const faultConfig &config) {
 const faultRule *
 ruleEvaluator::evaluate(backend_method_t method,
                         std::optional<nixl_xfer_op_t> operation,
-                        uint64_t *occurrence) {
+                        uint64_t *occurrence,
+                        std::string_view peer) {
     // A method and operation that disagree match no directional rule, so those rules never
     // fire and the run still looks clean. The parser holds rule definitions to the same
     // pairing, so only a forwarder call site can break it.
@@ -130,9 +130,9 @@ ruleEvaluator::evaluate(backend_method_t method,
     std::unique_lock lock(orderingMutex_, std::defer_lock);
     if (std::find(serializedMethods_.begin(), serializedMethods_.end(), method) !=
         serializedMethods_.end()) {
-        const bool active =
-            std::any_of(rules_.begin(), rules_.end(), [method, operation](const auto &rule_state) {
-                return matchesCall(rule_state.rule, method, operation) &&
+        const bool active = std::any_of(
+            rules_.begin(), rules_.end(), [method, operation, peer](const auto &rule_state) {
+                return matchesCall(rule_state.rule, method, operation, peer) &&
                     rule_state.remaining.load(std::memory_order_relaxed) != 0;
             });
         if (!active) {
@@ -144,7 +144,7 @@ ruleEvaluator::evaluate(backend_method_t method,
     for (auto &rule_state : rules_) {
         // Rule definitions are immutable, so a call that matches nothing touches no
         // shared state at all.
-        if (!matchesCall(rule_state.rule, method, operation)) {
+        if (!matchesCall(rule_state.rule, method, operation, peer)) {
             continue;
         }
         const auto remaining = claimOccurrence(rule_state.remaining);
