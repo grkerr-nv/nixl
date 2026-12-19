@@ -51,7 +51,9 @@ bypass dynamic discovery. Keep the framework's backend selection as `UCX`.
 Core caches loaded plugins. By default, start a fresh process after editing the
 configuration. To update rules in a running worker, enable [live reload](#live-reload)
 before startup. Changes to the backend library or its deep-binding policy still
-require a process restart.
+require a process restart. Creating another agent does not reload configuration
+or reset injection counters. In-process proxy unload/reinitialization is
+unsupported for harness runs.
 
 The current [vLLM testing path](../../../contrib/README.vllm-fault-injection.md)
 uses one proxied UCX backend per process and does not require in-process
@@ -127,9 +129,10 @@ replay the sampled occurrences. String values are quoted and escaped. The digest
 is an Abseil CRC32C checksum of the original TOML bytes for run correlation, not
 a cryptographic integrity check.
 
-Matching calls to
-`nixl_plugin_init` and `nixl_plugin_fini` share that state. Genuine engines retain
-their plugin until their destruction, including after proxy finalization.
+Matching calls to `nixl_plugin_init` and `nixl_plugin_fini` share one proxy
+state. The first initialization of that state reads the configuration and loads
+the genuine plugin. Genuine engines retain their plugin until their destruction,
+including after proxy finalization.
 Matching initialization/finalization calls own the callback state explicitly,
 avoiding C++ static-destructor ordering during late core shutdown. No plugin ABI
 entry point throws across the boundary: initialization, engine creation, and the
@@ -173,20 +176,26 @@ run on the watcher thread.
 
 Write a complete TOML file and rename it over the configured filename in the same
 directory. Closing an in-place write also triggers reload. Each accepted change
-starts fresh occurrence counters and sampling state. Rewriting identical bytes
-preserves that state. A call already evaluating a rule finishes with its original
-configuration, including any delay. An invalid replacement or a change to
-`real_plugin_path` leaves the last good rules active.
+starts new occurrence counters and sampling state. A rule that already fired can
+then fire again. A change to whitespace or a comment is also a change. Rewriting
+identical bytes keeps that state. A call already evaluating a rule finishes with
+its original configuration, including any delay. An invalid replacement or a
+change to `real_plugin_path` leaves the last good rules active.
 
-For containers, mount the directory so the replacement is visible. For Kubernetes,
-mount the full ConfigMap volume. The watcher reopens the configured path when
-kubelet swaps `..data`. A ConfigMap `subPath` mount does not receive updates.
-Each worker logs `event=nixl_fault_config` with the accepted digest. Wait for
-each worker's digest before sending a request that depends on the new rules.
+For containers, mount the directory so the replacement is visible. The watcher
+monitors only the directory that contains the configured path. If that path is a
+symbolic link to a file in a different directory, the proxy does not see changes
+to that file. For Kubernetes, mount the full ConfigMap volume. The watcher
+reopens the configured path when kubelet swaps `..data`. A ConfigMap `subPath`
+mount does not receive updates. Each worker logs `event=nixl_fault_config` with
+the accepted digest. Wait for each worker's digest before sending a request that
+depends on the new rules.
 
 Keep the watched directory mounted at the same path. If the directory watch is
 lost, the proxy logs an error and keeps the active rules until restart. Remote
-writes on a network filesystem may produce no local inotify event.
+writes on a network filesystem may produce no local inotify event. The last
+`nixl_plugin_fini` stops the watcher. An engine that outlives it keeps its last
+rules.
 
 ## Forwarding helper
 
