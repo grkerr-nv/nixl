@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <iosfwd>
 #include <limits>
 #include <optional>
 #include <string>
@@ -87,6 +88,14 @@ statusName(nixl_status_t status);
 
 [[nodiscard]] std::string_view
 operationName(nixl_xfer_op_t operation);
+
+/** Writes a value as a TOML basic string, so a logged agent name can be pasted into a rule. */
+struct tomlQuoted {
+    std::string_view value;
+};
+
+std::ostream &
+operator<<(std::ostream &out, const tomlQuoted &quoted);
 
 /** A validated rule definition. Occurrence counters belong to the runtime evaluator.
  *

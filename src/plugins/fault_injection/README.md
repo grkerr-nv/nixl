@@ -126,7 +126,7 @@ to rule records on `rule_id`. A delay logs an injection at the start and
 backend returns. For methods that receive a peer, both records include the
 actual `peer` even when the rule matches every peer. When a rule samples, the
 configuration record adds `seed`. Set it in the configuration to replay the
-sampled occurrences. String values are quoted and escaped. The digest is an
+sampled occurrences. String values are TOML basic strings. The digest is an
 Abseil CRC32C checksum of the original TOML bytes for run correlation, not a
 cryptographic integrity check.
 
@@ -206,7 +206,9 @@ to discover its current NIXL agent name. After a restart, check the name again.
 
 For example, suppose a decode worker reads from prefill workers A and B.
 If A logs `local_agent="a17f"`, add this rule to the **decode worker's**
-configuration after warmup. Use the full name from the log.
+configuration after warmup. Copy the full value from the log, including its
+double quotes. The log escapes the name as a TOML string, so it is valid as
+written.
 
 ```toml
 [[fault_injection.rules]]

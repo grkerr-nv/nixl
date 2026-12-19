@@ -22,8 +22,6 @@
 #include "common/configuration.h"
 #include "common/nixl_log.h"
 
-#include <absl/strings/escaping.h>
-
 #include <atomic>
 #include <filesystem>
 #include <memory>
@@ -167,8 +165,8 @@ createEngine(const nixlBackendInitParams *params) {
             owner->runtime,
             owner->watcher ? owner->watcher->getUpdates() : nullptr);
         if (!engine->getInitErr()) {
-            NIXL_INFO << "event=nixl_fault_engine local_agent=\""
-                      << absl::Utf8SafeCEscape(params->localAgent) << '"';
+            NIXL_INFO << "event=nixl_fault_engine local_agent="
+                      << nixl::fault::tomlQuoted{params->localAgent};
         }
         return engine.release();
     });

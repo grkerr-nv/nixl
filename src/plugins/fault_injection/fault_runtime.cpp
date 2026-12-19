@@ -18,8 +18,6 @@
 #include "fault_runtime.h"
 #include "common/nixl_log.h"
 
-#include <absl/strings/escaping.h>
-
 #include <array>
 #include <charconv>
 #include <iomanip>
@@ -61,7 +59,7 @@ namespace {
             << " rule_id=" << std::quoted(rule.id);
         if (!fields.peer.empty()) {
             // Runtime agent names can contain control characters, unlike validated TOML strings.
-            out << " peer=\"" << absl::Utf8SafeCEscape(fields.peer) << '"';
+            out << " peer=" << tomlQuoted{fields.peer};
         }
         out << " method=" << methodName(rule.method) << " operation="
             << (fields.operation ? operationName(*fields.operation) :

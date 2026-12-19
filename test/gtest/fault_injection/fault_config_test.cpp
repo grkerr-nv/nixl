@@ -22,12 +22,14 @@
 #include <cstdlib>
 #include <fstream>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
 using nixl::fault::backend_method_t;
 using nixl::fault::faultConfig;
+using nixl::fault::tomlQuoted;
 
 namespace {
 
@@ -332,6 +334,23 @@ TEST(faultConfigTest, RequiresANonemptyPeerAndADirectPeerArgument) {
                           "'\npeer = 'A'\ninject_on_occurrence = 1\ndelay_ms = 1",
                       "rules[0].peer: method has no peer argument");
     }
+}
+
+TEST(faultConfigTest, QuotesAgentNamesSoTheyParseAsPeers) {
+    const auto quote = [](std::string_view value) {
+        std::ostringstream out;
+        out << tomlQuoted{value};
+        return out.str();
+    };
+    EXPECT_EQ(quote("a17f"), "\"a17f\"");
+    EXPECT_EQ(quote("q\"b\\a'\n\t\x01\x7f\xc3\xa9"),
+              std::string(R"("q\"b\\a'\u000A\u0009\u0001\u007F)") + "\xc3\xa9\"");
+
+    const auto base = std::string(config_text) + std::string(rule_text) + "peer = ";
+    const std::string name = "it's \"A\" \\ \xc3\xa9";
+    EXPECT_EQ(faultConfig::parse(base + quote(name)).getRules().front().peer, name);
+    // A name with a control character still fails loudly.
+    expectInvalid(base + quote("a\nb"), "rules[0].peer");
 }
 
 TEST(faultConfigTest, ChecksOverlapAcrossPeersAndOperations) {
