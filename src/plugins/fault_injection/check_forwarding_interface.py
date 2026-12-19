@@ -67,14 +67,23 @@ carries_body = re.search(
 if carries_body is None:
     sys.exit("Cannot find carriesOperation(); update the interface check.")
 carries = set(re.findall(r"\bbackend_method_t::(\w+)", carries_body.group(1)))
+# A call site that passes {} for a method in carriesPeer() matches no rule with a peer.
+peer_body = re.search(r"\bcarriesPeer\s*\([^)]*\)\s*\{(.*?)\}", config, flags=re.S)
+if peer_body is None:
+    sys.exit("Cannot find carriesPeer(); update the interface check.")
+peer_methods = set(re.findall(r"\bbackend_method_t::(\w+)", peer_body.group(1)))
+if re.search(r"\bcarriesOperation\s*\(", peer_body.group(1)):
+    peer_methods |= carries
 call_sites = sum(injected_methods.values())
+# forward() takes the operation second and the peer third.
+argument = r"\s*([^,()]*?)\s*,"
 injections = re.findall(
-    r"\bforward\(\s*backend_method_t::(\w+)\s*,\s*([^,()]*?)\s*,",
+    r"\bforward\(\s*backend_method_t::(\w+)\s*," + argument + argument,
     forwarder,
     flags=re.S,
 )
-# Fail closed if a call site stops looking like the two plain arguments parsed here.
-if not carries or not call_sites or len(injections) != call_sites:
+# Fail closed if a call site stops looking like the plain arguments parsed here.
+if not carries or not peer_methods or not call_sites or len(injections) != call_sites:
     sys.exit("Cannot read every injection call site; update the interface check.")
 mispaired = sorted(
     {
@@ -83,7 +92,7 @@ mispaired = sorted(
             if method in carries
             else f"{method} must pass std::nullopt"
         )
-        for method, argument in injections
+        for method, argument, _ in injections
         if (argument != "std::nullopt") != (method in carries)
     }
 )
@@ -92,8 +101,26 @@ if mispaired:
         f"Operation pairing mismatch: {'; '.join(mispaired)}. The forwarder and "
         "carriesOperation() must agree, or the evaluator stops matching directional rules."
     )
+
+
+def expected_peer(method):
+    return "peer" if method in peer_methods else "{}"
+
+
+mispaired_peers = sorted(
+    {
+        f"{method} must pass {expected_peer(method)}"
+        for method, _, peer in injections
+        if peer != expected_peer(method)
+    }
+)
+if mispaired_peers:
+    sys.exit(
+        f"Peer pairing mismatch: {'; '.join(mispaired_peers)}. The forwarder and "
+        "carriesPeer() must agree, or rules with a peer stop matching."
+    )
 sys.stdout.write(
     f"All {sum(expected.values())} backend virtual methods are forwarded; "
     f"{sum(status_methods.values())} status routes support injection; "
-    f"{call_sites} call sites pair the operation correctly.\n"
+    f"{call_sites} call sites pair the operation and peer correctly.\n"
 )
