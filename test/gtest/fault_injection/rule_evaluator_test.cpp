@@ -94,8 +94,7 @@ inject_on_occurrence = 1
 status = "NIXL_ERR_BACKEND"
 )"));
     const auto connect = [&](std::string_view peer) {
-        const auto *rule =
-            evaluator.evaluate(backend_method_t::CONNECT, std::nullopt, nullptr, peer);
+        const auto *rule = evaluator.evaluate(backend_method_t::CONNECT, std::nullopt, peer);
         return rule ? rule->id : "";
     };
     EXPECT_EQ(connect("AA"), "");

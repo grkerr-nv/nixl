@@ -105,7 +105,7 @@ faultRuntime::evaluate(backend_method_t method,
                        std::optional<nixl_xfer_op_t> operation,
                        std::string_view peer) {
     uint64_t occurrence = 0;
-    const auto *rule = evaluator_.evaluate(method, operation, &occurrence, peer);
+    const auto *rule = evaluator_.evaluate(method, operation, peer, &occurrence);
     if (!rule) {
         return {};
     }
