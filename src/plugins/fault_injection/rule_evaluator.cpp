@@ -95,26 +95,31 @@ ruleEvaluator::ruleEvaluator(const faultConfig &config) {
     rules_.reserve(rules.size());
     for (const auto &rule : rules) {
         // Different firing occurrences can still count the same backend calls.
-        const bool shares_matching_calls =
-            std::any_of(rules_.begin(), rules_.end(), [&rule](const auto &existing_state) {
-                return existing_state.rule.sharesCallsWith(rule);
-            });
+        bool shares_matching_calls = false;
+        for (auto &existing_state : rules_) {
+            if (existing_state.rule.sharesCallsWith(rule)) {
+                existing_state.sharesCalls = true;
+                shares_matching_calls = true;
+            }
+        }
         // Record each affected method once; its counters must agree on concurrent call order.
         if (shares_matching_calls &&
             std::find(serializedMethods_.begin(), serializedMethods_.end(), rule.method) ==
                 serializedMethods_.end()) {
             serializedMethods_.push_back(rule.method);
         }
-        rules_.emplace_back(
-            rule, rule.lastOccurrence(), rule.samples() ? sampleStream(*seed_, rule) : 0);
+        rules_.emplace_back(rule,
+                            rule.lastOccurrence(),
+                            rule.samples() ? sampleStream(*seed_, rule) : 0,
+                            shares_matching_calls);
     }
 }
 
 const faultRule *
 ruleEvaluator::evaluate(backend_method_t method,
                         std::optional<nixl_xfer_op_t> operation,
-                        uint64_t *occurrence,
-                        std::string_view peer) {
+                        std::string_view peer,
+                        uint64_t *occurrence) {
     // A method and operation that disagree match no directional rule, so those rules never
     // fire and the run still looks clean. The parser holds rule definitions to the same
     // pairing, so only a forwarder call site can break it.
@@ -130,15 +135,21 @@ ruleEvaluator::evaluate(backend_method_t method,
     std::unique_lock lock(orderingMutex_, std::defer_lock);
     if (std::find(serializedMethods_.begin(), serializedMethods_.end(), method) !=
         serializedMethods_.end()) {
-        const bool active = std::any_of(
-            rules_.begin(), rules_.end(), [method, operation, peer](const auto &rule_state) {
-                return matchesCall(rule_state.rule, method, operation, peer) &&
-                    rule_state.remaining.load(std::memory_order_relaxed) != 0;
-            });
-        if (!active) {
-            return nullptr;
+        bool shared = false;
+        bool active = false;
+        for (const auto &rule_state : rules_) {
+            if (rule_state.sharesCalls && matchesCall(rule_state.rule, method, operation, peer)) {
+                shared = true;
+                active = active || rule_state.remaining.load(std::memory_order_relaxed) != 0;
+            }
         }
-        lock.lock();
+        // A call that matches a rule without shared calls matches no other rule.
+        if (shared) {
+            if (!active) {
+                return nullptr;
+            }
+            lock.lock();
+        }
     }
     const faultRule *firing = nullptr;
     for (auto &rule_state : rules_) {

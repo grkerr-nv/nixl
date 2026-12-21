@@ -224,8 +224,8 @@ to discover its current NIXL agent name. After a restart, check the name again.
 For example, suppose a decode worker reads from prefill workers A and B.
 If A logs `local_agent="a17f"`, add this rule to the **decode worker's**
 configuration after warmup. Copy the full value from the log, including its
-double quotes. The log escapes the name as a TOML string, so it is valid as
-written.
+double quotes. The log escapes the name as a TOML string, so a UTF-8 name is
+valid as written.
 
 ```toml
 [[fault_injection.rules]]
@@ -237,9 +237,9 @@ inject_on_occurrence = 1
 status = "NIXL_ERR_BACKEND"
 ```
 
-Wait for the decoder to [accept the update](#live-reload). A read from B
+Wait for the decode worker to [accept the update](#live-reload). A read from B
 passes through without consuming the rule. The next read from A fails and
-logs `peer="a17f"`. Subsequent reads from A pass through.
+logs `peer="a17f"`. Later reads from A pass through.
 
 Each proxy process counts independently, and each process that loads the
 configuration gets the rule. A rule with `peer` fires separately in each process
@@ -325,10 +325,10 @@ statistical non-perturbation requirement.
 
 That measurement has to separate an armed run from a spent one: while two rules can
 count the same calls, every such call takes a mutex, and an unlocked check skips it
-once those rules are spent. Probability rules are never spent, so when one shares
-calls with another rule, its method takes the mutex
-for the whole run. Other methods, including those with only independent
-probability rules, use only atomic counters.
+once those rules are spent. Probability rules are never
+spent, so when one shares calls with another rule, the calls that it matches
+take the mutex for the whole run. Calls that match only rules without shared
+calls use only atomic counters.
 
 ## Validation
 

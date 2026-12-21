@@ -65,8 +65,8 @@ public:
     [[nodiscard]] const faultRule *
     evaluate(backend_method_t method,
              std::optional<nixl_xfer_op_t> operation,
-             uint64_t *occurrence = nullptr,
-             std::string_view peer = {});
+             std::string_view peer = {},
+             uint64_t *occurrence = nullptr);
 
     /** The configured or drawn sampling seed, or nullopt when no rule samples. */
     [[nodiscard]] std::optional<uint64_t>
@@ -76,23 +76,27 @@ public:
 
 private:
     struct ruleState {
-        ruleState(faultRule definition, uint64_t count, uint64_t sample_stream)
+        ruleState(faultRule definition, uint64_t count, uint64_t sample_stream, bool shares_calls)
             : rule(std::move(definition)),
               remaining(count),
-              stream(sample_stream) {}
+              stream(sample_stream),
+              sharesCalls(shares_calls) {}
 
         // An atomic member leaves ruleState uncopyable, which std::vector needs for
         // growth. Construction is single threaded, so moving the counter's value is safe.
         ruleState(ruleState &&other) noexcept
             : rule(std::move(other.rule)),
               remaining(other.remaining.load(std::memory_order_relaxed)),
-              stream(other.stream) {}
+              stream(other.stream),
+              sharesCalls(other.sharesCalls) {}
 
         faultRule rule;
         // Counts down from the last eligible occurrence. Zero means spent.
         std::atomic<uint64_t> remaining;
         // Derived from the seed and rule ID; only sampling rules use it.
         uint64_t stream;
+        // True when one call can match this rule and another rule.
+        bool sharesCalls;
     };
 
     std::vector<ruleState> rules_;

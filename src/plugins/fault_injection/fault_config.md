@@ -68,11 +68,11 @@ on the same call. An occurrence therefore counts the calls the caller made, not
 the calls the genuine backend ran: with two rules over the same calls, the
 earlier rule's injection still advances the later rule, which can reach its
 occurrence before the backend has run that many. Each occurrence belongs to one
-caller, even under contention. Pass a `uint64_t *` as the optional third
-argument to retrieve the actual occurrence when a rule fires. Pass the remote
-agent name as the fourth argument for calls that carry one, for example
-`evaluator.evaluate(method, NIXL_READ, nullptr, peer)`. Returned rule pointers
-remain valid until the evaluator is destroyed.
+caller, even under contention. Pass the remote agent name as the optional third
+argument for calls that carry one, for example
+`evaluator.evaluate(method, NIXL_READ, peer)`. Pass a `uint64_t *` as the
+optional fourth argument to get the actual occurrence when a rule fires.
+Returned rule pointers remain valid until the evaluator is destroyed.
 
 Rules whose selectors overlap advance together, so every counter agrees on the
 order of concurrent calls. Sampling reads no shared state and takes no lock.
@@ -159,7 +159,7 @@ Use only one of `count` or `probability`.
 ### Peer matching
 
 The optional `peer` field matches one full, case-sensitive remote NIXL agent
-name. It must be a nonempty string without control characters. Omit it to
+name. It must be a nonempty UTF-8 string without control characters. Omit it to
 count all peers together. Only calls matching both `operation` and `peer`
 advance the rule's counter or participate in sampling.
 
@@ -178,11 +178,14 @@ For identical selectors, the firing ranges must be disjoint. Calls 1â€“5 and 6â€
 are valid. A probability rule covers every occurrence from its start onward
 because any of those calls could trigger it.
 
-If one rule counts a superset of another rule's calls, the broader rule must
-finish firing before the narrower rule becomes eligible. For example, the
-second read overall could be the first read from A. A rule for all reads and
-a rule for both directions on A can each advance independently, so any two
-occurrences could coincide on a read from A. The parser rejects that pair.
+A broader rule can count every call of a narrower rule. For example, all reads
+include the reads from A, and the second read overall can be the first read
+from A. The broader rule must finish before the narrower rule starts.
+
+Two rules can also share calls when neither contains the other. For example,
+all reads and all calls to A share the reads from A. Each counter can advance
+alone, so any two occurrences can fall on one read from A. The parser always
+rejects such a pair.
 
 ### Methods and statuses
 
