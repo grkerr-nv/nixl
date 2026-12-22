@@ -42,8 +42,9 @@ source can change or disappear afterwards.
 computed by Abseil from the original TOML bytes for run correlation. Whitespace
 changes alter it; it is not a cryptographic hash.
 
-The proxy loads the file through `NIXL_FAULT_CONFIG_FILE` once per initialized
-lifetime and uses `getRealPluginPath()` to load the genuine backend.
+The proxy loads the file named by `NIXL_FAULT_CONFIG_FILE` and uses
+`getRealPluginPath()` to load the genuine backend. Enable
+[live reload](README.md#live-reload) to apply rule changes after initialization.
 
 ### Rule evaluator
 
@@ -75,8 +76,8 @@ Rules whose selectors overlap advance together, so every counter agrees on the
 order of concurrent calls. Sampling reads no shared state and takes no lock.
 
 Counters live in the evaluator, so a second evaluator over the same configuration
-restarts them. The proxy constructs one per loaded plugin and shares it with every
-backend engine. Creating a new engine leaves the counters unchanged.
+restarts them. Engines share the active evaluator. Creating a new engine leaves
+the counters unchanged. Accepting a changed configuration starts a new evaluator.
 
 ## Schema
 
@@ -207,8 +208,9 @@ long, then invokes the genuine backend once. The caller receives the
 backend's status and output arguments, so the status restrictions above do not
 apply. The injection record is logged when the delay starts, and an
 `event=nixl_fault_delay_end` record with the backend's `backend_status` is
-logged when the call returns. Match each start to its completion by `rule_id`
-and `occurrence` within the process, even if calls finish out of order.
+logged when the call returns. Within one proxy lifetime, match each start to
+its completion by `config_generation`, `rule_id`, and `occurrence`. Both records
+use the generation that started the delay, even if the rules change mid-call.
 
 A delay cannot be interrupted. Shutdown waits for delayed calls to finish.
 A rule cannot both delay a call and fail it. Two rules also cannot do this. See

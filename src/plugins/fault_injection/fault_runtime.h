@@ -20,6 +20,11 @@
 
 #include "rule_evaluator.h"
 
+#include <atomic>
+#include <cstddef>
+#include <memory>
+#include <vector>
+
 namespace nixl::fault {
 
 /** What the proxy must do with one evaluated call. */
@@ -31,10 +36,10 @@ struct faultOutcome {
     uint64_t occurrence = 0;
 };
 
-/** One configuration and evaluator per loaded proxy, retained by every engine. */
+/** A configuration and its evaluator, retained until calls using its rules finish. */
 class faultRuntime {
 public:
-    explicit faultRuntime(faultConfig config);
+    explicit faultRuntime(faultConfig config, size_t generation = 0);
 
     [[nodiscard]] const faultConfig &
     getConfig() const {
@@ -58,7 +63,32 @@ public:
 
 private:
     const faultConfig config_;
+    const size_t generation_;
     ruleEvaluator evaluator_;
+};
+
+/** Shared by the watcher and every engine with live reload enabled. */
+class liveRuntime {
+public:
+    explicit liveRuntime(std::shared_ptr<faultRuntime> initial);
+
+    /** Borrow the active runtime for this owner's lifetime, or nullptr for empty rules. */
+    [[nodiscard]] faultRuntime *
+    get() const {
+        return current_.load(std::memory_order_acquire);
+    }
+
+    // Call from one thread only.
+    void
+    reload(faultConfig config);
+
+private:
+    void
+    publish(std::shared_ptr<faultRuntime> runtime);
+
+    // Only the writer touches the vector. Retain each runtime so readers need no reference count.
+    std::vector<std::shared_ptr<faultRuntime>> runtimes_;
+    std::atomic<faultRuntime *> current_;
 };
 
 } // namespace nixl::fault
