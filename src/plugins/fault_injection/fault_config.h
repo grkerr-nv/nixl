@@ -20,12 +20,14 @@
 
 #include "nixl_types.h"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace nixl::fault {
@@ -77,6 +79,10 @@ isErrorStatus(nixl_status_t status);
 [[nodiscard]] bool
 writesOutputOnSuccess(backend_method_t method);
 
+/** Whether core drops the resource even on failure, so an injected error must run cleanup. */
+[[nodiscard]] bool
+releaseOnError(backend_method_t method);
+
 [[nodiscard]] std::string_view
 methodName(backend_method_t method);
 
@@ -96,7 +102,7 @@ struct faultRule {
     backend_method_t method{};
     std::optional<nixl_xfer_op_t> operation;
     uint64_t injectOnOccurrence{};
-    nixl_status_t status{};
+    std::variant<nixl_status_t, std::chrono::milliseconds> action;
     uint64_t count = 1;
     std::optional<double> probability;
 

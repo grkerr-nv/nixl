@@ -27,6 +27,7 @@
 #include <iomanip>
 #include <initializer_list>
 #include <iterator>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -78,6 +79,12 @@ writesOutputOnSuccess(backend_method_t method) {
         return false;
     }
     return false;
+}
+
+bool
+releaseOnError(backend_method_t method) {
+    return method == backend_method_t::DEREGISTER_MEM || method == backend_method_t::DISCONNECT ||
+        method == backend_method_t::UNLOAD_MD;
 }
 
 bool
@@ -173,18 +180,31 @@ namespace {
                                           "inject_on_occurrence",
                                           "count",
                                           "probability",
-                                          "status"});
+                                          "status",
+                                          "delay_ms"});
         faultRule rule;
         rule.id = fields.requiredString("id");
         rule.method = fields.requiredSymbol("method", methods);
-        rule.status = fields.requiredSymbol("status", statuses);
-        // Both non-error statuses promise core a result the suppressed call never produced.
-        if (!isErrorStatus(rule.status) && writesOutputOnSuccess(rule.method)) {
-            fields.rejectAndThrow("status",
-                                  std::string(statusName(rule.status)) + " would leave " +
-                                      std::string(methodName(rule.method)) +
-                                      "'s output argument unwritten, and injection cannot "
-                                      "fabricate one; this method takes error statuses only");
+        if (fields.contains("status") == fields.contains("delay_ms")) {
+            fields.rejectAndThrow("status", "specify exactly one of status and delay_ms");
+        }
+        if (fields.contains("delay_ms")) {
+            const auto delay = fields.positiveInteger("delay_ms");
+            if (delay > std::numeric_limits<uint32_t>::max()) {
+                fields.rejectAndThrow("delay_ms", "must fit in an unsigned 32-bit integer");
+            }
+            rule.action = std::chrono::milliseconds(delay);
+        } else {
+            const auto status = fields.requiredSymbol("status", statuses);
+            // Both non-error statuses promise core a result the suppressed call never produced.
+            if (!isErrorStatus(status) && writesOutputOnSuccess(rule.method)) {
+                fields.rejectAndThrow("status",
+                                      std::string(statusName(status)) + " would leave " +
+                                          std::string(methodName(rule.method)) +
+                                          "'s output argument unwritten, and injection cannot "
+                                          "fabricate one; this method takes error statuses only");
+            }
+            rule.action = status;
         }
         rule.injectOnOccurrence = fields.positiveInteger("inject_on_occurrence");
         if (fields.contains("count")) {

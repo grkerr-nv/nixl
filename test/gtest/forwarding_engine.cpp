@@ -113,13 +113,15 @@ TEST_F(ForwardingEngineTest, ForwardsCapabilities) {
 
 TEST_F(ForwardingEngineTest, PreservesCapabilityFlagsThroughBasePointer) {
     const auto capabilities = nixl_backend_capability_t::REMOTE |
-        nixl_backend_capability_t::TRACE_CONTEXT | nixl_backend_capability_t::XFER_CANCEL;
+        nixl_backend_capability_t::TRACE_CONTEXT | nixl_backend_capability_t::XFER_CANCEL |
+        nixl_backend_capability_t::TRANSFORM;
     engine_ptr_t engine(new Mock(&params, capabilities), engineDeleter::forOwnedEngine());
     forwardingEngine wrapper(&params, std::move(engine));
     const nixlBackendEngine &base = wrapper;
     EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::REMOTE));
     EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::TRACE_CONTEXT));
     EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::XFER_CANCEL));
+    EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::TRANSFORM));
     EXPECT_FALSE(base.supportsCapability(nixl_backend_capability_t::LOCAL));
     EXPECT_FALSE(base.supportsCapability(nixl_backend_capability_t::NOTIF));
 }
@@ -523,6 +525,33 @@ status = "NIXL_IN_PROG"
     EXPECT_EQ(wrapper.connect("peer"), NIXL_ERR_REMOTE_DISCONNECT);
 }
 
+TEST_F(ForwardingEngineTest, SeedSelectsTheSameCallsForDelaysAndStatuses) {
+    const std::string rule = R"(seed = 7
+[[fault_injection.rules]]
+id = "sampled-write"
+method = "postXfer"
+operation = "NIXL_WRITE"
+inject_on_occurrence = 1
+probability = 0.5
+)";
+    const auto errors = makeRuntime(rule + "status = 'NIXL_ERR_BACKEND'");
+    const auto delays = makeRuntime(rule + "delay_ms = 1");
+    constexpr auto method = nixl::fault::backend_method_t::POST_XFER;
+    unsigned delayed = 0;
+    for (unsigned call = 1; call <= 16; ++call) {
+        const auto error = errors->evaluate(method, NIXL_WRITE);
+        const auto delay = delays->evaluate(method, NIXL_WRITE);
+        EXPECT_FALSE(delay.status);
+        EXPECT_EQ(delay.delayRule != nullptr, error.status.has_value());
+        if (delay.delayRule) {
+            EXPECT_EQ(delay.occurrence, call);
+            ++delayed;
+        }
+    }
+    EXPECT_GT(delayed, 0U);
+    EXPECT_LT(delayed, 16U);
+}
+
 TEST_F(ForwardingEngineTest, LogsConfigurationAndInjectionWithStableIdentity) {
     const auto runtime = makeRuntime(R"([[fault_injection.rules]]
 id = 'quoted "rule"'
@@ -531,8 +560,8 @@ inject_on_occurrence = 1
 count = 2
 status = "NIXL_ERR_BACKEND"
 [[fault_injection.rules]]
-id = "sampled-check"
-method = "checkXfer"
+id = "sampled-notification"
+method = "genNotif"
 inject_on_occurrence = 1
 probability = 0.1
 status = "NIXL_ERR_BACKEND"
@@ -541,7 +570,17 @@ id = "once"
 method = "connect"
 inject_on_occurrence = 1
 status = "NIXL_ERR_BACKEND"
+[[fault_injection.rules]]
+id = "slow-check"
+method = "checkXfer"
+inject_on_occurrence = 2
+count = 2
+delay_ms = 1
 )");
+    auto engine = makeEngine();
+    nixlBackendReqH posted;
+    EXPECT_CALL(*engine, checkXfer(&posted)).Times(4).WillRepeatedly(Return(NIXL_IN_PROG));
+    forwardingEngine wrapper(&params, std::move(engine), runtime);
     const auto previous_min = absl::MinLogLevel();
     const auto previous_stderr = absl::StderrThreshold();
     absl::SetMinLogLevel(absl::LogSeverityAtLeast::kInfo);
@@ -551,34 +590,52 @@ status = "NIXL_ERR_BACKEND"
     const auto first = runtime->evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
     const auto second = runtime->evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
     const auto third = runtime->evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
+    for (int call = 1; call <= 4; ++call) {
+        EXPECT_EQ(wrapper.checkXfer(&posted), NIXL_IN_PROG);
+    }
     const auto log = testing::internal::GetCapturedStderr();
     absl::SetMinLogLevel(previous_min);
     absl::SetStderrThreshold(previous_stderr);
-    EXPECT_EQ(first, NIXL_ERR_BACKEND);
-    EXPECT_EQ(second, NIXL_ERR_BACKEND);
-    EXPECT_FALSE(third);
+    EXPECT_EQ(first.status, NIXL_ERR_BACKEND);
+    EXPECT_EQ(second.status, NIXL_ERR_BACKEND);
+    EXPECT_FALSE(third.status);
     EXPECT_NE(log.find("event=nixl_fault_config"), std::string::npos);
     // The sampled rule draws a seed, and the configuration record must keep it for replay.
-    EXPECT_NE(log.find(" rule_count=3 seed="), std::string::npos);
+    EXPECT_NE(log.find(" rule_count=4 seed="), std::string::npos);
     // Rule records use the configuration's key names and always name the repetition.
     EXPECT_NE(log.find("event=nixl_fault_rule"), std::string::npos);
     EXPECT_NE(log.find("method=postXfer operation=any inject_on_occurrence=1 count=2 "
                        "status=NIXL_ERR_BACKEND"),
               std::string::npos);
-    EXPECT_NE(log.find("method=checkXfer operation=none inject_on_occurrence=1 probability=0.1 "
+    EXPECT_NE(log.find("method=genNotif operation=none inject_on_occurrence=1 probability=0.1 "
                        "status=NIXL_ERR_BACKEND"),
               std::string::npos);
     EXPECT_NE(log.find("method=connect operation=none inject_on_occurrence=1 count=1 "
                        "status=NIXL_ERR_BACKEND"),
               std::string::npos);
+    EXPECT_NE(log.find("method=checkXfer operation=none inject_on_occurrence=2 count=2 delay_ms=1"),
+              std::string::npos);
     const auto injection = log.find("event=nixl_fault_injection");
     ASSERT_NE(injection, std::string::npos);
-    // Only injection records carry occurrence, the matching call number that fired.
+    // Rule records do not have an occurrence field.
     EXPECT_GT(log.find(" occurrence="), injection);
     const auto next = log.find("event=nixl_fault_injection", injection + 1);
     ASSERT_NE(next, std::string::npos);
     EXPECT_NE(log.find("occurrence=2 status=NIXL_ERR_BACKEND", next), std::string::npos);
-    EXPECT_EQ(log.find("event=nixl_fault_injection", next + 1), std::string::npos);
+    auto cursor = next + 1;
+    for (const auto call : {2, 3}) {
+        const auto start = log.find("event=nixl_fault_injection", cursor);
+        ASSERT_NE(start, std::string::npos);
+        const auto end = log.find("event=nixl_fault_delay_end", start);
+        ASSERT_NE(end, std::string::npos);
+        const auto fields =
+            "method=checkXfer operation=none occurrence=" + std::to_string(call) + " delay_ms=1";
+        EXPECT_LT(log.find(fields, start), end);
+        EXPECT_LT(log.find(fields + " backend_status=NIXL_IN_PROG", end), log.find('\n', end));
+        cursor = end + 1;
+    }
+    EXPECT_EQ(log.find("event=nixl_fault_injection", cursor), std::string::npos);
+    EXPECT_EQ(log.find("event=nixl_fault_delay_end", cursor), std::string::npos);
     EXPECT_NE(log.find("experiment_id=\"injection-test\"", injection), std::string::npos);
     EXPECT_NE(log.find("config_digest=" + runtime->getConfig().getDigest(), injection),
               std::string::npos);
