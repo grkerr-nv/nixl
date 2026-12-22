@@ -85,8 +85,9 @@ public:
 
     nixl_status_t
     deregisterMem(nixlBackendMD *meta) override {
-        return forwardCleanup(backend_method_t::DEREGISTER_MEM,
-                              [&] { return engine_->deregisterMem(meta); });
+        return forward(backend_method_t::DEREGISTER_MEM, std::nullopt, [&] {
+            return engine_->deregisterMem(meta);
+        });
     }
 
     nixl_status_t
@@ -97,13 +98,14 @@ public:
 
     nixl_status_t
     disconnect(const std::string &peer) override {
-        return forwardCleanup(backend_method_t::DISCONNECT,
-                              [&] { return engine_->disconnect(peer); });
+        return forward(
+            backend_method_t::DISCONNECT, std::nullopt, [&] { return engine_->disconnect(peer); });
     }
 
     nixl_status_t
     unloadMD(nixlBackendMD *meta) override {
-        return forwardCleanup(backend_method_t::UNLOAD_MD, [&] { return engine_->unloadMD(meta); });
+        return forward(
+            backend_method_t::UNLOAD_MD, std::nullopt, [&] { return engine_->unloadMD(meta); });
     }
 
     nixl_status_t
@@ -269,16 +271,15 @@ private:
     // Apply any selected fault, then forward the call unless a status was injected.
     template<typename call_t>
     nixl_status_t
-    forward(backend_method_t method,
-            std::optional<nixl_xfer_op_t> operation,
-            call_t &&call,
-            bool release_on_error = false) const {
+    forward(backend_method_t method, std::optional<nixl_xfer_op_t> operation, call_t &&call) const {
         if (!runtime_) {
             return call();
         }
         const auto outcome = runtime_->evaluate(method, operation);
         if (outcome.status) {
-            if (release_on_error && isErrorStatus(*outcome.status)) {
+            // Core drops these resources even on failure. An injected success simulates
+            // cleanup claimed but never performed.
+            if (releaseOnError(method) && isErrorStatus(*outcome.status)) {
                 call();
             }
             return *outcome.status;
@@ -288,14 +289,6 @@ private:
             runtime_->logDelayEnd(*outcome.delayRule, outcome.occurrence, operation, status);
         }
         return status;
-    }
-
-    // An injected cleanup error means the call failed, not that it never ran, so release the
-    // resource anyway. A non-error status is the other fault: cleanup claimed but not done.
-    template<typename call_t>
-    nixl_status_t
-    forwardCleanup(backend_method_t method, call_t &&call) const {
-        return forward(method, std::nullopt, std::forward<call_t>(call), true);
     }
 
     // Validate before the base constructor dereferences params; a null parameter map is valid.

@@ -82,6 +82,12 @@ writesOutputOnSuccess(backend_method_t method) {
 }
 
 bool
+releaseOnError(backend_method_t method) {
+    return method == backend_method_t::DEREGISTER_MEM || method == backend_method_t::DISCONNECT ||
+        method == backend_method_t::UNLOAD_MD;
+}
+
+bool
 isErrorStatus(nixl_status_t status) {
     switch (status) {
     case NIXL_SUCCESS:

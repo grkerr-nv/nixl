@@ -79,6 +79,10 @@ isErrorStatus(nixl_status_t status);
 [[nodiscard]] bool
 writesOutputOnSuccess(backend_method_t method);
 
+/** Whether core drops the resource even on failure, so an injected error must run cleanup. */
+[[nodiscard]] bool
+releaseOnError(backend_method_t method);
+
 [[nodiscard]] std::string_view
 methodName(backend_method_t method);
 
