@@ -21,6 +21,7 @@
 #include "rule_evaluator.h"
 
 #include <atomic>
+#include <cstddef>
 #include <memory>
 #include <vector>
 
@@ -38,7 +39,7 @@ struct faultOutcome {
 /** A configuration and its evaluator, retained until calls using its rules finish. */
 class faultRuntime {
 public:
-    explicit faultRuntime(faultConfig config);
+    explicit faultRuntime(faultConfig config, size_t generation = 0);
 
     [[nodiscard]] const faultConfig &
     getConfig() const {
@@ -62,6 +63,7 @@ public:
 
 private:
     const faultConfig config_;
+    const size_t generation_;
     ruleEvaluator evaluator_;
 };
 

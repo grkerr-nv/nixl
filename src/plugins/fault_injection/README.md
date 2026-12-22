@@ -115,14 +115,19 @@ See [delays and the agent lock](fault_config.md#delays-and-the-agent-lock).
 
 Set `NIXL_LOG_LEVEL=INFO` before starting the process to capture configuration,
 rule, and injection records. `NIXL_LOG_FILE` can also mirror them to a file.
-Each record carries `experiment_id` and `config_digest`. Rule records repeat
-each rule under its configuration keys: `rule_id`, `method`, the configured
+Each record carries `experiment_id`, `config_digest`, and `config_generation`.
+The generation starts at 0 for each proxy lifetime and advances on each accepted
+change, including a return to an earlier configuration. Identical rewrites and
+rejected updates leave it unchanged.
+
+Rule records include `rule_id`, `method`, the configured
 `operation`, `inject_on_occurrence`, `count` or `probability`, and either
-`status` or `delay_ms`.
-Injection records carry `rule_id`,
-`method`, the actual `operation`, the matching call number that fired as
-`occurrence`, and either `status` or `delay_ms`. Join them to rule records on
-`rule_id`. A delay logs an injection at the start and `event=nixl_fault_delay_end`
+`status` or `delay_ms`. Injection records carry `rule_id`, `method`, the actual
+`operation`, the matching call number that fired as
+`occurrence`, and either `status` or `delay_ms`. Within one proxy lifetime, join
+them to rule records on `config_generation` and `rule_id`. Include `occurrence`
+to pair each delay with its completion, even across reloads.
+A delay logs an injection at the start and `event=nixl_fault_delay_end`
 with the same fields plus `backend_status` when the backend returns. When a rule
 samples, the configuration record adds `seed`; set it in the configuration to
 replay the sampled occurrences. String values are quoted and escaped. The digest
