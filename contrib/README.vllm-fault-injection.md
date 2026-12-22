@@ -123,15 +123,17 @@ Confirm the fault-proxy initialization record appears in each worker's logs:
 docker logs <container> 2>&1 | grep 'event=nixl_fault_'
 ```
 
-Startup emits one `event=nixl_fault_config` record per proxy, carrying the
-`experiment_id`, `config_digest`, `real_plugin_path` and `rule_count`, followed
-by one `event=nixl_fault_rule` record per configured rule, which repeats its
-configuration keys, such as `inject_on_occurrence` and `count`. Each injection
+Each proxy logs `event=nixl_fault_config` at startup and on each accepted change.
+The record carries `experiment_id`, `config_digest`, `config_generation`,
+`real_plugin_path` and `rule_count`. Each `event=nixl_fault_rule` record repeats
+the generation and rule settings such as `inject_on_occurrence` and `count`.
+Each injection
 emits `event=nixl_fault_injection` with the `rule_id`, `method`, `operation`,
 `occurrence` and either `status` or `delay_ms`. The occurrence identifies the
 matching call that fired. For a delay, the proxy logs the injection when the
 delay starts and `event=nixl_fault_delay_end` when the backend returns. Both
-records carry the same `rule_id` and `occurrence`. The latter also includes
+records carry the same `config_generation`, `rule_id` and `occurrence`. Use all
+three to pair delays within a worker's proxy lifetime. The end record includes
 `backend_status`. When a rule samples, the config record logs `seed`, which
 replays the same occurrences when configured. `event=nixl_fault_double_claim`
 warns that one call matched two rules and only one action ran, which means
