@@ -19,6 +19,7 @@
 
 #include <absl/log/globals.h>
 #include <functional>
+#include <string_view>
 
 using testing::AllOf;
 using testing::DoAll;
@@ -552,27 +553,55 @@ probability = 0.5
     EXPECT_LT(delayed, 16U);
 }
 
-TEST_F(ForwardingEngineTest, KeepsDelayedRuleAliveAcrossReload) {
+TEST_F(ForwardingEngineTest, KeepsDelayedRuleAndGenerationAcrossReloads) {
     auto initial = makeRuntime("[[fault_injection.rules]]\nid = 'delay'\nmethod = 'connect'\n"
                                "inject_on_occurrence = 1\ndelay_ms = 1\n");
+    const auto config = initial->getConfig();
     std::weak_ptr<nixl::fault::faultRuntime> original = initial;
     auto updates = std::make_shared<nixl::fault::liveRuntime>(std::move(initial));
     auto engine = makeEngine();
-    EXPECT_CALL(*engine, connect("peer")).WillOnce([&](const std::string &) {
-        updates->reload(original.lock()->getConfig());
-        EXPECT_EQ(updates->get(), original.lock().get());
-        updates->reload(makeRuntime("rules = []")->getConfig());
-        EXPECT_EQ(updates->get(), nullptr);
-        EXPECT_FALSE(original.expired());
-        return NIXL_SUCCESS;
-    });
+    auto &mock = *engine;
+    const auto previous_min = absl::MinLogLevel();
+    absl::SetMinLogLevel(absl::LogSeverityAtLeast::kInfo);
+    const absl::ScopedStderrThreshold threshold(absl::LogSeverityAtLeast::kInfo);
+    testing::internal::CaptureStderr();
     {
         forwardingEngine wrapper(&params, std::move(engine), nullptr, updates);
+        EXPECT_CALL(mock, connect("peer"))
+            .WillOnce([&](const std::string &) {
+                updates->reload(config);
+                EXPECT_EQ(updates->get(), original.lock().get());
+                updates->reload(makeRuntime("rules = []")->getConfig());
+                EXPECT_EQ(updates->get(), nullptr);
+                EXPECT_FALSE(original.expired());
+                // Restore the same rule and finish its first delay before the original returns.
+                updates->reload(config);
+                EXPECT_EQ(wrapper.connect("peer"), NIXL_SUCCESS);
+                return NIXL_SUCCESS;
+            })
+            .WillOnce(Return(NIXL_SUCCESS));
         EXPECT_EQ(wrapper.connect("peer"), NIXL_SUCCESS);
         updates.reset();
         EXPECT_FALSE(original.expired());
     }
     EXPECT_TRUE(original.expired());
+    const auto log = testing::internal::GetCapturedStderr();
+    absl::SetMinLogLevel(previous_min);
+    size_t cursor = 0;
+    const auto expect_record = [&](std::string_view event, int generation) {
+        const auto start = log.find(event, cursor);
+        ASSERT_NE(start, std::string::npos) << event;
+        cursor = log.find('\n', start);
+        EXPECT_LT(log.find(" config_generation=" + std::to_string(generation) + " ", start), cursor)
+            << log.substr(start, cursor - start);
+    };
+    expect_record("event=nixl_fault_injection", 0);
+    expect_record("event=nixl_fault_config", 1);
+    expect_record("event=nixl_fault_config", 2);
+    expect_record("event=nixl_fault_rule", 2);
+    expect_record("event=nixl_fault_injection", 2);
+    expect_record("event=nixl_fault_delay_end", 2);
+    expect_record("event=nixl_fault_delay_end", 0);
 }
 
 TEST_F(ForwardingEngineTest, LogsConfigurationAndInjectionWithStableIdentity) {

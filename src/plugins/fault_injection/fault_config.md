@@ -208,8 +208,9 @@ long, then invokes the genuine backend once. The caller receives the
 backend's status and output arguments, so the status restrictions above do not
 apply. The injection record is logged when the delay starts, and an
 `event=nixl_fault_delay_end` record with the backend's `backend_status` is
-logged when the call returns. Match each start to its completion by `rule_id`
-and `occurrence` within the process, even if calls finish out of order.
+logged when the call returns. Within one proxy lifetime, match each start to
+its completion by `config_generation`, `rule_id`, and `occurrence`. Both records
+use the generation that started the delay, even if the rules change mid-call.
 
 A delay cannot be interrupted. Shutdown waits for delayed calls to finish.
 A rule cannot both delay a call and fail it. Two rules also cannot do this. See
