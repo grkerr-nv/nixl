@@ -20,8 +20,9 @@
 
 #include "rule_evaluator.h"
 
+#include <atomic>
 #include <memory>
-#include <mutex>
+#include <vector>
 
 namespace nixl::fault {
 
@@ -64,15 +65,15 @@ private:
     ruleEvaluator evaluator_;
 };
 
-/** Shared by engines with live reload enabled. Never hold the lock during a backend call. */
+/** Shared by the watcher and every engine with live reload enabled. */
 class liveRuntime {
 public:
-    explicit liveRuntime(std::shared_ptr<faultRuntime> initial) : current_(std::move(initial)) {}
+    explicit liveRuntime(std::shared_ptr<faultRuntime> initial);
 
-    [[nodiscard]] std::shared_ptr<faultRuntime>
+    /** Borrow the active runtime for this owner's lifetime, or nullptr for empty rules. */
+    [[nodiscard]] faultRuntime *
     get() const {
-        const std::lock_guard lock(mutex_);
-        return current_;
+        return current_.load(std::memory_order_acquire);
     }
 
     // Call from one thread only.
@@ -80,8 +81,12 @@ public:
     reload(faultConfig config);
 
 private:
-    mutable std::mutex mutex_;
-    std::shared_ptr<faultRuntime> current_;
+    void
+    publish(std::shared_ptr<faultRuntime> runtime);
+
+    // Only the writer touches the vector. Retain each runtime so readers need no reference count.
+    std::vector<std::shared_ptr<faultRuntime>> runtimes_;
+    std::atomic<faultRuntime *> current_;
 };
 
 } // namespace nixl::fault

@@ -553,20 +553,25 @@ probability = 0.5
 }
 
 TEST_F(ForwardingEngineTest, KeepsDelayedRuleAliveAcrossReload) {
-    auto updates = std::make_shared<nixl::fault::liveRuntime>(
-        makeRuntime("[[fault_injection.rules]]\nid = 'delay'\nmethod = 'connect'\n"
-                    "inject_on_occurrence = 1\ndelay_ms = 1\n"));
-    std::weak_ptr<nixl::fault::faultRuntime> original = updates->get();
+    auto initial = makeRuntime("[[fault_injection.rules]]\nid = 'delay'\nmethod = 'connect'\n"
+                               "inject_on_occurrence = 1\ndelay_ms = 1\n");
+    std::weak_ptr<nixl::fault::faultRuntime> original = initial;
+    auto updates = std::make_shared<nixl::fault::liveRuntime>(std::move(initial));
     auto engine = makeEngine();
     EXPECT_CALL(*engine, connect("peer")).WillOnce([&](const std::string &) {
         updates->reload(original.lock()->getConfig());
-        EXPECT_EQ(updates->get(), original.lock());
+        EXPECT_EQ(updates->get(), original.lock().get());
         updates->reload(makeRuntime("rules = []")->getConfig());
+        EXPECT_EQ(updates->get(), nullptr);
         EXPECT_FALSE(original.expired());
         return NIXL_SUCCESS;
     });
-    forwardingEngine wrapper(&params, std::move(engine), nullptr, updates);
-    EXPECT_EQ(wrapper.connect("peer"), NIXL_SUCCESS);
+    {
+        forwardingEngine wrapper(&params, std::move(engine), nullptr, updates);
+        EXPECT_EQ(wrapper.connect("peer"), NIXL_SUCCESS);
+        updates.reset();
+        EXPECT_FALSE(original.expired());
+    }
     EXPECT_TRUE(original.expired());
 }
 
