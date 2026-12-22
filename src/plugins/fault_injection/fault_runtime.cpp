@@ -18,44 +18,83 @@
 #include "fault_runtime.h"
 #include "common/nixl_log.h"
 
+#include <array>
+#include <charconv>
 #include <iomanip>
+#include <ostream>
+#include <string>
 #include <utility>
 
 namespace nixl::fault {
+namespace {
+
+    // Rule and injection records share these fields and join on rule_id. The fields that
+    // follow differ on purpose. A rule record repeats the configuration under its TOML key
+    // names: inject_on_occurrence is the first eligible call. An injection record reports
+    // what happened: operation is the call's actual direction and occurrence is the matching
+    // call number that fired. A repeated rule fires on later occurrences than it starts at,
+    // so one key for both would mean two different numbers.
+    struct ruleFields {
+        const faultConfig &config;
+        const faultRule &rule;
+        std::optional<nixl_xfer_op_t> operation;
+    };
+
+    // Streams directly into the log line, so an injection builds no intermediate string.
+    std::ostream &
+    operator<<(std::ostream &out, const ruleFields &fields) {
+        const auto &rule = fields.rule;
+        return out << "experiment_id=" << std::quoted(fields.config.getExperimentId())
+                   << " config_digest=" << fields.config.getDigest()
+                   << " rule_id=" << std::quoted(rule.id) << " method=" << methodName(rule.method)
+                   << " operation="
+                   << (fields.operation ? operationName(*fields.operation) :
+                                          (carriesOperation(rule.method) ? "any" : "none"));
+    }
+
+    // Every rule record names its repetition, including count=1 for a rule that fires once.
+    std::string
+    repetitionField(const faultRule &rule) {
+        if (!rule.probability) {
+            return "count=" + std::to_string(rule.count);
+        }
+        // The shortest round-trip form logs 0.1 as configured, not 0.10000000000000001.
+        std::array<char, 32> value{};
+        const auto written =
+            std::to_chars(value.data(), value.data() + value.size(), *rule.probability);
+        return "probability=" + std::string(value.data(), written.ptr);
+    }
+
+} // namespace
 
 faultRuntime::faultRuntime(faultConfig config) : config_(std::move(config)), evaluator_(config_) {}
 
 void
-faultRuntime::logRule(const char *event,
-                      const faultRule &rule,
-                      std::optional<nixl_xfer_op_t> operation) const {
-    NIXL_INFO << "event=" << event << " experiment_id=" << std::quoted(config_.getExperimentId())
-              << " config_digest=" << config_.getDigest() << " rule_id=" << std::quoted(rule.id)
-              << " method=" << methodName(rule.method) << " operation="
-              << (operation ? operationName(*operation) :
-                              (carriesOperation(rule.method) ? "any" : "none"))
-              << " occurrence=" << rule.injectOnOccurrence << " status=" << statusName(rule.status);
-}
-
-void
 faultRuntime::logConfiguration() const {
+    // A drawn seed appears only here, and configuring it replays the sampled occurrences.
+    const auto seed = evaluator_.getSeed();
     NIXL_INFO << "event=nixl_fault_config"
               << " experiment_id=" << std::quoted(config_.getExperimentId())
               << " config_digest=" << config_.getDigest()
               << " real_plugin_path=" << std::quoted(config_.getRealPluginPath().string())
-              << " rule_count=" << config_.getRules().size();
+              << " rule_count=" << config_.getRules().size()
+              << (seed ? " seed=" + std::to_string(*seed) : std::string());
     for (const auto &rule : config_.getRules()) {
-        logRule("nixl_fault_rule", rule, rule.operation);
+        NIXL_INFO << "event=nixl_fault_rule " << ruleFields{config_, rule, rule.operation}
+                  << " inject_on_occurrence=" << rule.injectOnOccurrence << ' '
+                  << repetitionField(rule) << " status=" << statusName(rule.status);
     }
 }
 
 std::optional<nixl_status_t>
 faultRuntime::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation) {
-    const auto *rule = evaluator_.evaluate(method, operation);
+    uint64_t occurrence = 0;
+    const auto *rule = evaluator_.evaluate(method, operation, &occurrence);
     if (!rule) {
         return std::nullopt;
     }
-    logRule("nixl_fault_injection", *rule, operation);
+    NIXL_INFO << "event=nixl_fault_injection " << ruleFields{config_, *rule, operation}
+              << " occurrence=" << occurrence << " status=" << statusName(rule->status);
     return rule->status;
 }
 

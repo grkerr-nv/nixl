@@ -22,6 +22,7 @@
 #include <absl/crc/crc32c.h>
 #include <toml++/toml.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iomanip>
 #include <initializer_list>
@@ -166,8 +167,13 @@ namespace {
 
     faultRule
     parseRule(const tableScope &fields) {
-        fields.rejectUnknownKeysAndThrow(
-            {"id", "method", "operation", "inject_on_occurrence", "status"});
+        fields.rejectUnknownKeysAndThrow({"id",
+                                          "method",
+                                          "operation",
+                                          "inject_on_occurrence",
+                                          "count",
+                                          "probability",
+                                          "status"});
         faultRule rule;
         rule.id = fields.requiredString("id");
         rule.method = fields.requiredSymbol("method", methods);
@@ -181,6 +187,15 @@ namespace {
                                       "fabricate one; this method takes error statuses only");
         }
         rule.injectOnOccurrence = fields.positiveInteger("inject_on_occurrence");
+        if (fields.contains("count")) {
+            rule.count = fields.positiveInteger("count");
+        }
+        if (fields.contains("probability")) {
+            if (fields.contains("count")) {
+                fields.rejectAndThrow("probability", "cannot be combined with count");
+            }
+            rule.probability = fields.probability("probability");
+        }
         if (fields.contains("operation")) {
             if (!carriesOperation(rule.method)) {
                 fields.rejectAndThrow("operation", "method has no transfer operation argument");
@@ -190,7 +205,7 @@ namespace {
         return rule;
     }
 
-    // Two rules collide when they can count the same call. Equal selectors always do. A
+    // Two rules collide when they can fire on the same call. Equal selectors count together. A
     // rule that omits the operation counts both directions, so its occurrence can land on
     // a directional rule's earlier one even though the two numbers differ. Returns why,
     // or an empty string when the rules are independent.
@@ -200,10 +215,13 @@ namespace {
             return {};
         }
         if (rule.operation == earlier.operation) {
-            if (rule.injectOnOccurrence != earlier.injectOnOccurrence) {
+            if (rule.lastOccurrence() < earlier.injectOnOccurrence ||
+                earlier.lastOccurrence() < rule.injectOnOccurrence) {
                 return {};
             }
-            return "same method, operation and occurrence";
+            // Intersecting ranges share their later start.
+            return "same method and operation, and both can fire on occurrence " +
+                std::to_string(std::max(rule.injectOnOccurrence, earlier.injectOnOccurrence));
         }
         if (rule.operation && earlier.operation) {
             // Two different directions never count the same call.
@@ -212,12 +230,13 @@ namespace {
         // Exactly one of the two omits the operation.
         const faultRule &wildcard = rule.operation ? earlier : rule;
         const faultRule &directional = rule.operation ? rule : earlier;
-        if (wildcard.injectOnOccurrence < directional.injectOnOccurrence) {
+        if (wildcard.lastOccurrence() < directional.injectOnOccurrence) {
             return {};
         }
         return "the rule without an operation counts both directions, so its occurrence " +
-            std::to_string(wildcard.injectOnOccurrence) + " can be occurrence " +
-            std::to_string(directional.injectOnOccurrence) + " of the directional rule";
+            std::to_string(std::max(wildcard.injectOnOccurrence, directional.injectOnOccurrence)) +
+            " can be occurrence " + std::to_string(directional.injectOnOccurrence) +
+            " of the directional rule";
     }
 
     std::vector<faultRule>
@@ -317,7 +336,7 @@ faultConfig::parse(std::string_view text) {
 
     const auto section = root.child(*table, "fault_injection");
     section.rejectUnknownKeysAndThrow(
-        {"schema_version", "experiment_id", "real_plugin_path", "rules"});
+        {"schema_version", "experiment_id", "real_plugin_path", "seed", "rules"});
     if (section.requiredInteger("schema_version") != 1) {
         section.rejectAndThrow("schema_version", "must be integer 1");
     }
@@ -330,6 +349,13 @@ faultConfig::parse(std::string_view text) {
     }
     if (!config.realPluginPath_.has_filename()) {
         section.rejectAndThrow("real_plugin_path", "must name a file, not a directory");
+    }
+    if (section.contains("seed")) {
+        const auto seed = section.requiredInteger("seed");
+        if (seed < 0) {
+            section.rejectAndThrow("seed", "must be a non-negative integer");
+        }
+        config.seed_ = static_cast<uint64_t>(seed);
     }
     config.rules_ = parseRules(section);
     const auto digest = static_cast<uint32_t>(absl::ComputeCrc32c(text));

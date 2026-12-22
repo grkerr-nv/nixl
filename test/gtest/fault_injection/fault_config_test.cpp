@@ -92,6 +92,12 @@ TEST(faultConfigTest, FingerprintsExactConfigurationBytes) {
     EXPECT_NE(digest, faultConfig::parse(std::string(config_text) + "\n").getDigest());
 }
 
+TEST(faultConfigTest, ParsesOptionalNonNegativeSeed) {
+    EXPECT_FALSE(faultConfig::parse(config_text).getSeed());
+    EXPECT_EQ(faultConfig::parse(std::string(config_text) + "seed = 0\n").getSeed(), 0U);
+    expectInvalid(std::string(config_text) + "seed = -1\n", "fault_injection.seed");
+}
+
 TEST(faultConfigTest, AcceptsOmittedAndEmptyRules) {
     EXPECT_TRUE(faultConfig::parse(config_text).getRules().empty());
     EXPECT_TRUE(faultConfig::parse(std::string(config_text) + "rules = []\n").getRules().empty());
@@ -185,6 +191,50 @@ TEST(faultConfigTest, RejectsUnknownKeysAndDuplicateRuleIds) {
                   "fault_injection.rules[1].id: duplicate rule ID");
 }
 
+TEST(faultConfigTest, AcceptsProbabilityOne) {
+    const auto base = std::string(config_text) + std::string(rule_text);
+    EXPECT_EQ(faultConfig::parse(base + "probability = 1.0\n").getRules().front().probability, 1.0);
+    expectInvalid(base + "match_all_calls = true\n", "rules[0].match_all_calls");
+}
+
+TEST(faultConfigTest, RejectsInvalidRepetition) {
+    const auto base = std::string(config_text) + std::string(rule_text);
+    expectInvalid(base + "count = 0", "rules[0].count");
+    expectInvalid(base + "count = 2\nprobability = 0.5", "cannot be combined");
+    for (const auto *value : {"0", "1.1", "nan", "true"}) {
+        SCOPED_TRACE(value);
+        expectInvalid(base + "probability = " + value, "rules[0].probability");
+    }
+}
+
+TEST(faultConfigTest, RejectsIntersectingFiringRanges) {
+    const auto first = std::string(config_text) + std::string(rule_text);
+    const std::string later = R"(
+[[fault_injection.rules]]
+id = "later"
+method = "postXfer"
+inject_on_occurrence = 3
+status = "NIXL_ERR_BACKEND"
+)";
+    const auto writes = later + "operation = 'NIXL_WRITE'\n";
+    expectInvalid(first + "count = 3" + writes,
+                  "overlaps rule 'fail-first-post': same method and operation, and both can "
+                  "fire on occurrence 3");
+    expectInvalid(first + "probability = 0.1" + writes, "overlaps rule 'fail-first-post'");
+
+    // The third call in either direction can be the third write.
+    const auto both = std::string(config_text) + R"([[fault_injection.rules]]
+id = "both"
+method = "postXfer"
+inject_on_occurrence = 1
+count = 3
+status = "NIXL_ERR_BACKEND"
+)";
+    expectInvalid(both + writes,
+                  "overlaps rule 'both': the rule without an operation counts both "
+                  "directions, so its occurrence 3 can be occurrence 3 of the directional rule");
+}
+
 TEST(faultConfigTest, RejectsRulesThatCanMatchTheSameCall) {
     // rule_text targets postXfer, NIXL_WRITE, occurrence 1. Omitting the operation covers
     // both directions, so the second rule can match the same call.
@@ -206,7 +256,8 @@ operation = "NIXL_WRITE"
 inject_on_occurrence = 1
 status = "NIXL_ERR_CANCELED"
 )",
-                  "overlaps rule 'fail-first-post': same method, operation and occurrence");
+                  "overlaps rule 'fail-first-post': same method and operation, and both can "
+                  "fire on occurrence 1");
 
     // A disjoint operation and a later occurrence stay independent.
     const auto config = faultConfig::parse(base + R"([[fault_injection.rules]]

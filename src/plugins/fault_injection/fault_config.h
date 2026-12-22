@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -96,6 +97,19 @@ struct faultRule {
     std::optional<nixl_xfer_op_t> operation;
     uint64_t injectOnOccurrence{};
     nixl_status_t status{};
+    uint64_t count = 1;
+    std::optional<double> probability;
+
+    [[nodiscard]] bool
+    samples() const {
+        return probability && *probability < 1;
+    }
+
+    [[nodiscard]] uint64_t
+    lastOccurrence() const {
+        // Both TOML integers fit in int64_t, so their sum fits in uint64_t.
+        return probability ? std::numeric_limits<uint64_t>::max() : injectOnOccurrence + count - 1;
+    }
 };
 
 /** Owns a validated configuration snapshot.
@@ -148,6 +162,12 @@ public:
         return rules_;
     }
 
+    /** Configured sampling seed, or nullopt when the evaluator should draw one. */
+    [[nodiscard]] std::optional<uint64_t>
+    getSeed() const {
+        return seed_;
+    }
+
 private:
     faultConfig() = default;
 
@@ -156,6 +176,7 @@ private:
     std::string digest_;
     std::filesystem::path realPluginPath_;
     std::vector<faultRule> rules_;
+    std::optional<uint64_t> seed_;
 };
 
 } // namespace nixl::fault
