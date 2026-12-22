@@ -105,7 +105,8 @@ protected:
 
     void
     writeConfig(const std::string &contents = "") {
-        std::ofstream file(configPath_);
+        const auto replacement = directory_ / "next.toml";
+        std::ofstream file(replacement);
         ASSERT_TRUE(file);
         if (contents.empty()) {
             file << "[fault_injection]\nschema_version = 1\nexperiment_id = 'inert-test'\n"
@@ -113,6 +114,9 @@ protected:
         } else {
             file << contents;
         }
+        file.close();
+        ASSERT_TRUE(file);
+        std::filesystem::rename(replacement, configPath_);
     }
 
     nixlBackendPlugin *
@@ -345,9 +349,7 @@ TEST_F(proxyPluginTest, ReloadsRulesInAnExistingEngine) {
         "inject_on_occurrence = 1\nprobability = 1.0\nstatus = 'NIXL_ERR_BACKEND'\n";
     // Operators wait for this record, so the new rules must be active when it appears.
     const logProbe accepted("event=nixl_fault_config experiment_id=\"reload\"", connect);
-    const auto replacement = directory_ / "next.toml";
-    std::ofstream(replacement) << armed;
-    std::filesystem::rename(replacement, configPath_);
+    writeConfig(armed);
     ASSERT_TRUE(waitForReload([&] { return !accepted.getStatuses().empty(); }));
     EXPECT_EQ(accepted.getStatuses(), std::vector<nixl_status_t>{NIXL_ERR_BACKEND});
 
@@ -363,12 +365,12 @@ TEST_F(proxyPluginTest, ReloadsRulesInAnExistingEngine) {
     EXPECT_EQ(connect(), NIXL_ERR_BACKEND);
 
     gtest::LogIgnoreGuard special_file("Not a regular file");
+    const auto replacement = directory_ / "next.toml";
     ASSERT_EQ(mkfifo(replacement.c_str(), 0600), 0);
     std::filesystem::rename(replacement, configPath_);
     ASSERT_TRUE(waitForReload([&] { return special_file.getIgnoredCount() >= 1; }));
     EXPECT_EQ(connect(), NIXL_ERR_BACKEND);
     EXPECT_EQ(accepted.getStatuses().size(), 1U);
-    std::filesystem::remove(configPath_);
     writeConfig();
     EXPECT_TRUE(waitForReload([&] { return connect() == NIXL_SUCCESS; }));
 }
@@ -392,12 +394,22 @@ TEST_F(proxyPluginTest, FollowsConfigMapDataSymlinkOnReplacement) {
     std::ofstream(second / "config.toml")
         << "[fault_injection]\nschema_version = 1\nexperiment_id = 'rotated'\nreal_plugin_path = '"
         << LOADER_FIXTURE_PATH
-        << "'\n[[fault_injection.rules]]\nid = 'once'\nmethod = 'connect'\n"
-           "inject_on_occurrence = 1\nstatus = 'NIXL_ERR_BACKEND'\n";
+        << "'\n[[fault_injection.rules]]\nid = 'armed'\nmethod = 'connect'\n"
+           "inject_on_occurrence = 1\nprobability = 1.0\nstatus = 'NIXL_ERR_BACKEND'\n";
     std::filesystem::create_directory_symlink(second.filename(), directory_ / "..data_tmp");
     std::filesystem::rename(directory_ / "..data_tmp", directory_ / "..data");
     ASSERT_TRUE(waitForReload([&] { return engine->connect("peer") == NIXL_ERR_BACKEND; }));
-    EXPECT_EQ(engine->connect("peer"), NIXL_SUCCESS);
+
+    // Kubelet can publish ..data before recreating the symlink for a restored key.
+    gtest::LogProblemCounter logs;
+    gtest::LogIgnoreGuard rejected("Rejected fault config reload");
+    std::filesystem::remove(configPath_);
+    std::filesystem::create_directory_symlink(first.filename(), directory_ / "..data_tmp");
+    std::filesystem::rename(directory_ / "..data_tmp", directory_ / "..data");
+    ASSERT_TRUE(waitForReload([&] { return rejected.getIgnoredCount() >= 1; }));
+    EXPECT_EQ(engine->connect("peer"), NIXL_ERR_BACKEND);
+    std::filesystem::create_symlink("..data/config.toml", configPath_);
+    EXPECT_TRUE(waitForReload([&] { return engine->connect("peer") == NIXL_SUCCESS; }));
 }
 
 TEST_F(proxyPluginTest, KeepsIdentityReadableAfterFinalization) {
