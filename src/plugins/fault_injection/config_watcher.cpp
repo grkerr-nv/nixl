@@ -34,10 +34,9 @@ configWatcher::configWatcher(std::filesystem::path path)
     if (!events_.valid()) {
         throw std::system_error(errno, std::generic_category(), "inotify_init1");
     }
-    if (inotify_add_watch(events_.get(),
-                          path_.parent_path().c_str(),
-                          IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVE_SELF | IN_DELETE_SELF |
-                              IN_ONLYDIR) < 0) {
+    constexpr auto watch_mask =
+        IN_CREATE | IN_MOVED_TO | IN_MOVE_SELF | IN_DELETE_SELF | IN_ONLYDIR;
+    if (inotify_add_watch(events_.get(), path_.parent_path().c_str(), watch_mask) < 0) {
         throw std::system_error(errno,
                                 std::generic_category(),
                                 "Cannot watch fault config directory " +
@@ -122,10 +121,18 @@ configWatcher::readConfigChange(std::string_view filename) const {
         if (event.mask & (IN_IGNORED | IN_DELETE_SELF | IN_MOVE_SELF | IN_UNMOUNT)) {
             throw std::runtime_error("watched directory moved or disappeared");
         }
-        // Kubelet replaces ..data to publish all files in a ConfigMap together.
-        if ((event.mask & IN_Q_OVERFLOW) ||
-            (event.len && (filename == event.name || std::string_view(event.name) == "..data"))) {
+        const std::string_view name = event.len ? event.name : "";
+        const bool data_swap = (event.mask & IN_MOVED_TO) && name == "..data";
+        if ((event.mask & IN_Q_OVERFLOW) || ((event.mask & IN_MOVED_TO) && name == filename)) {
             changed = true;
+        } else if (data_swap || ((event.mask & IN_CREATE) && name == filename)) {
+            // Kubelet replaces ..data to publish all files in a ConfigMap together.
+            // Let tryReload report a missing key until kubelet recreates its symlink.
+            // Ignore regular files here because the writer may still have them open.
+            std::error_code error;
+            if (std::filesystem::is_symlink(path_, error) || (data_swap && error)) {
+                changed = true;
+            }
         }
         offset += sizeof(event) + event.len;
     }

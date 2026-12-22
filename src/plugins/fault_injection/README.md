@@ -174,22 +174,26 @@ Existing engines, including those started with `rules = []`, use the next valid
 configuration. Reloading `rules = []` disarms injection. File I/O and TOML parsing
 run on the watcher thread.
 
-Write a complete TOML file and rename it over the configured filename in the same
-directory. Closing an in-place write also triggers reload. Each accepted change
-starts new occurrence counters and sampling state. A rule that already fired can
-then fire again. A change to whitespace or a comment is also a change. Rewriting
-identical bytes keeps that state. A call already evaluating a rule finishes with
-its original configuration, including any delay. An invalid replacement or a
-change to `real_plugin_path` leaves the last good rules active.
+To update a regular file, write and close a temporary file in the same directory,
+then rename it over the configured filename. Creating or editing the file in
+place does not trigger a reload.
+
+Each accepted change resets occurrence counters and sampling state. A rule that
+already fired can fire again. Even a whitespace or comment change resets the
+state. Replacing the file with identical bytes preserves it. In-flight calls
+finish with their original configuration, including any delay. An invalid
+replacement or a change to `real_plugin_path` leaves the last good rules active.
 
 For containers, mount the directory so the replacement is visible. The watcher
 monitors only the directory that contains the configured path. If that path is a
 symbolic link to a file in a different directory, the proxy does not see changes
 to that file. For Kubernetes, mount the full ConfigMap volume. The watcher
-reopens the configured path when kubelet swaps `..data`. A ConfigMap `subPath`
-mount does not receive updates. Each worker logs `event=nixl_fault_config` with
-the accepted digest. Wait for each worker's digest before sending a request that
-depends on the new rules.
+reopens the configured path when kubelet swaps `..data`. If the key is missing,
+the last good rules stay active. The watcher retries when kubelet recreates
+the key's symlink. A ConfigMap `subPath` mount does not receive updates.
+
+Each worker logs `event=nixl_fault_config` with the accepted digest. Wait for
+each worker's digest before sending a request that depends on the new rules.
 
 Keep the watched directory mounted at the same path. If the directory watch is
 lost, the proxy logs an error and keeps the active rules until restart. Remote
