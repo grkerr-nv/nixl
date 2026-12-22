@@ -127,7 +127,7 @@ fires once. To repeat it, add one of the following settings to the rule.
 | Setting | Effect with `inject_on_occurrence = 2` |
 | --- | --- |
 | `count = 3` | Inject on calls 2, 3, and 4, then stop. |
-| `match_all_calls = true` or `probability = 1.0` | Inject on every call from call 2 onward. |
+| `probability = 1.0` | Inject on every call from call 2 onward. |
 | `probability = 0.25` | Give each call from call 2 onward an independent 25% chance of injection. |
 
 `count` must be a positive integer. `probability` must be a number greater than
@@ -145,9 +145,8 @@ samples. The `nixl_fault_config` record logs the seed in use, so configuring
 that value replays the same occurrences. Which call becomes a given occurrence
 still depends on the order of calls.
 
-`match_all_calls = true` sets `probability` to 1.0. Set `inject_on_occurrence = 1`
-to start on the first matching call. Use only one of `count`, `probability`, or
-`match_all_calls = true`. Setting `match_all_calls = false` has no effect.
+Set `inject_on_occurrence = 1` to start on the first matching call.
+Use only one of `count` or `probability`.
 
 ### Overlap checks
 
@@ -209,11 +208,13 @@ are rejected until their schema is defined.
 
 The proxy evaluates these rules before each status-returning backend call. When
 a rule fires, it logs the injection and returns that status without invoking the
-genuine backend. Cleanup is the exception: an injected error on `deregisterMem`,
-`disconnect`, `unloadMD`, or `releaseReqH` runs the genuine call first, because
-core releases its own handle either way and nothing would ask the backend a
-second time, so suppressing it would strand the resource. A non-error status on
-those still suppresses the call, injecting cleanup claimed but not performed.
+genuine backend. For `releaseReqH`, this preserves the request so core can retry
+after a release error. A rule that keeps failing `releaseReqH` leaves the
+genuine request unreleased, as a backend that never releases it would.
+An injected error on `deregisterMem`, `disconnect`, or `unloadMD` runs the genuine
+call first because core drops its handle even on error. Suppressing those calls
+would strand the resource. A non-error status on those still suppresses the call,
+injecting cleanup claimed but not performed.
 Non-status methods always forward. Output arguments remain unchanged on
 suppressed calls, which is why the status vocabulary above is narrowed for the
 methods that owe one; request-handle corruption is not implemented.

@@ -173,7 +173,6 @@ namespace {
                                           "inject_on_occurrence",
                                           "count",
                                           "probability",
-                                          "match_all_calls",
                                           "status"});
         faultRule rule;
         rule.id = fields.requiredString("id");
@@ -196,13 +195,6 @@ namespace {
                 fields.rejectAndThrow("probability", "cannot be combined with count");
             }
             rule.probability = fields.probability("probability");
-        }
-        if (fields.optionalFlag("match_all_calls")) {
-            if (fields.contains("count") || rule.probability) {
-                fields.rejectAndThrow("match_all_calls",
-                                      "cannot be combined with count or probability");
-            }
-            rule.probability = 1.0;
         }
         if (fields.contains("operation")) {
             if (!carriesOperation(rule.method)) {

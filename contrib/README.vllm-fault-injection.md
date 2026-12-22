@@ -201,7 +201,7 @@ tell the two sides apart in a shared log directory. That is what most
 single-fault experiments want.
 
 The rule fails the first matching read submitted by each initialized proxy.
-To fail more reads, add `count`, `match_all_calls` or `probability`; see
+To fail more reads, add `count` or `probability`; see
 [repeated faults](../src/plugins/fault_injection/fault_config.md#repeated-faults).
 Choose `NIXL_WRITE` if the tested connector uses writes. A successful request
 alone does not prove the rule fired; the `event=nixl_fault_injection` record is

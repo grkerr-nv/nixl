@@ -88,12 +88,12 @@ status = "NIXL_ERR_BACKEND"
 ```
 
 By default, the rule fires once. Add `count = 3` to fail the first three writes,
-`match_all_calls = true` to fail every write, or `probability = 0.25` to fail each
+`probability = 1.0` to fail every write, or `probability = 0.25` to fail each
 write with a 25% chance. See [repeated faults](fault_config.md#repeated-faults).
 
 The selected call returns the configured status without invoking the genuine
-backend. The cleanup methods are the exception: an injected error on
-`deregisterMem`, `disconnect`, `unloadMD`, or `releaseReqH` runs the genuine
+backend. An injected `releaseReqH` error preserves the request for retry.
+An injected error on `deregisterMem`, `disconnect`, or `unloadMD` runs the genuine
 call first, so the resource is released while the caller still sees the
 failure. A non-error status on those suppresses the call as usual, which is
 how to inject cleanup that was claimed but never performed.
@@ -108,8 +108,8 @@ rule, and injection records. `NIXL_LOG_FILE` can also mirror them to a file.
 Each record carries `experiment_id` and `config_digest`. Rule records repeat
 each rule under its configuration keys: `rule_id`, `method`, the configured
 `operation`, `inject_on_occurrence`, `count` or `probability`, and `status`.
-`match_all_calls` appears as `probability=1`. Injection records carry `rule_id`,
-`method`, the actual `operation`, the matching call number that fired as
+Injection records carry `rule_id`, `method`, the actual `operation`, the matching
+call number that fired as
 `occurrence`, and `status`; join them to rule records on `rule_id`. When a rule
 samples, the configuration record adds `seed`; set it in the configuration to
 replay the sampled occurrences. String values are quoted and escaped. The digest
@@ -230,8 +230,8 @@ statistical non-perturbation requirement.
 
 That measurement has to separate an armed run from a spent one: while two rules can
 count the same calls, every such call takes a mutex, and an unlocked check skips it
-once those rules are spent. Probability and `match_all_calls` rules are never
-spent, so when one shares calls with another rule, its method takes the mutex
+once those rules are spent. Probability rules are never spent, so when one shares
+calls with another rule, its method takes the mutex
 for the whole run. Other methods, including those with only independent
 probability rules, use only atomic counters.
 

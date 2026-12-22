@@ -53,7 +53,6 @@ namespace {
     }
 
     // Every rule record names its repetition, including count=1 for a rule that fires once.
-    // match_all_calls is shorthand, so it appears as probability=1.
     std::string
     repetitionField(const faultRule &rule) {
         if (!rule.probability) {
