@@ -342,7 +342,7 @@ TEST_F(proxyPluginTest, ReloadsRulesInAnExistingEngine) {
     const std::string header = "[fault_injection]\nschema_version = 1\nexperiment_id = 'reload'\n";
     const std::string armed = header + "real_plugin_path = '" + LOADER_FIXTURE_PATH +
         "'\n[[fault_injection.rules]]\nid = 'connect'\nmethod = 'connect'\n"
-        "inject_on_occurrence = 1\nmatch_all_calls = true\nstatus = 'NIXL_ERR_BACKEND'\n";
+        "inject_on_occurrence = 1\nprobability = 1.0\nstatus = 'NIXL_ERR_BACKEND'\n";
     // Operators wait for this record, so the new rules must be active when it appears.
     const logProbe accepted("event=nixl_fault_config experiment_id=\"reload\"", connect);
     const auto replacement = directory_ / "next.toml";
