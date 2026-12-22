@@ -274,9 +274,8 @@ private:
     template<typename call_t>
     nixl_status_t
     forward(backend_method_t method, std::optional<nixl_xfer_op_t> operation, call_t &&call) const {
-        // Pin the selected rules through delay-end logging, even if the watcher replaces them.
-        const auto snapshot = updates_ ? updates_->get() : nullptr;
-        const auto &runtime = updates_ ? snapshot : runtime_;
+        // Use the same rules through delay-end logging, even if the watcher replaces them.
+        auto *runtime = updates_ ? updates_->get() : runtime_.get();
         if (!runtime) {
             return call();
         }

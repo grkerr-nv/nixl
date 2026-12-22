@@ -184,6 +184,12 @@ state. Replacing the file with identical bytes preserves it. In-flight calls
 finish with their original configuration, including any delay. An invalid
 replacement or a change to `real_plugin_path` leaves the last good rules active.
 
+Each call reads the current rules through one atomic pointer load. To keep
+in-flight calls safe without locking or copying a shared pointer on every call,
+the proxy retains each accepted configuration and its evaluator until the
+watcher and the last engine are gone. Memory use grows with each accepted
+change. Plan for this when running long experiments with frequent reloads.
+
 For containers, mount the directory so the replacement is visible. The watcher
 monitors only the directory that contains the configured path. If that path is a
 symbolic link to a file in a different directory, the proxy does not see changes
