@@ -30,6 +30,7 @@
 #include <iomanip>
 #include <initializer_list>
 #include <limits>
+#include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -117,6 +118,14 @@ isErrorStatus(nixl_status_t status) {
 
 namespace {
 
+    bool
+    carriesPeer(backend_method_t method) {
+        return carriesOperation(method) || method == backend_method_t::CONNECT ||
+            method == backend_method_t::DISCONNECT ||
+            method == backend_method_t::LOAD_REMOTE_CONN_INFO ||
+            method == backend_method_t::LOAD_REMOTE_MD || method == backend_method_t::GEN_NOTIF;
+    }
+
     constexpr std::pair<std::string_view, backend_method_t> methods[] = {
         {"registerMem", backend_method_t::REGISTER_MEM},
         {"deregisterMem", backend_method_t::DEREGISTER_MEM},
@@ -179,6 +188,7 @@ namespace {
         fields.rejectUnknownKeysAndThrow({"id",
                                           "method",
                                           "operation",
+                                          "peer",
                                           "inject_on_occurrence",
                                           "count",
                                           "probability",
@@ -224,17 +234,33 @@ namespace {
             }
             rule.operation = fields.requiredSymbol("operation", operations);
         }
+        if (fields.contains("peer")) {
+            if (!carriesPeer(rule.method)) {
+                fields.rejectAndThrow("peer", "method has no peer argument");
+            }
+            rule.peer = fields.requiredString("peer");
+        }
         return rule;
     }
 
-    // Two rules collide when they can fire on the same call. Equal selectors count together. A
-    // rule that omits the operation counts both directions, so its occurrence can land on
-    // a directional rule's earlier one even though the two numbers differ. Returns why,
-    // or an empty string when the rules are independent.
+    // Returns why one call can fire both rules, or an empty string if it cannot.
+    // A broader rule must finish firing before a narrower rule that it contains starts.
     std::string
     overlapReason(const faultRule &rule, const faultRule &earlier) {
-        if (rule.method != earlier.method) {
+        if (!rule.sharesCallsWith(earlier)) {
             return {};
+        }
+        if (rule.peer != earlier.peer) {
+            const auto &all_peers = rule.peer ? earlier : rule;
+            const auto &one_peer = rule.peer ? rule : earlier;
+            if (all_peers.operation && !one_peer.operation) {
+                // Other peers and the opposite direction can advance either counter alone.
+                return "the peer-only and operation-only rules can fire on the same call";
+            }
+            if (all_peers.lastOccurrence() < one_peer.injectOnOccurrence) {
+                return {};
+            }
+            return "the all-peer rule can fire on the same call as the rule for one peer";
         }
         if (rule.operation == earlier.operation) {
             if (rule.lastOccurrence() < earlier.injectOnOccurrence ||
@@ -244,10 +270,6 @@ namespace {
             // Intersecting ranges share their later start.
             return "same method and operation, and both can fire on occurrence " +
                 std::to_string(std::max(rule.injectOnOccurrence, earlier.injectOnOccurrence));
-        }
-        if (rule.operation && earlier.operation) {
-            // Two different directions never count the same call.
-            return {};
         }
         // Exactly one of the two omits the operation.
         const faultRule &wildcard = rule.operation ? earlier : rule;
@@ -354,6 +376,23 @@ statusName(nixl_status_t status) {
 std::string_view
 operationName(nixl_xfer_op_t operation) {
     return symbolName(operation, operations);
+}
+
+std::ostream &
+operator<<(std::ostream &out, const tomlQuoted &quoted) {
+    out << '"';
+    for (const char character : quoted.value) {
+        const auto byte = static_cast<unsigned char>(character);
+        if (character == '"' || character == '\\') {
+            out << '\\' << character;
+        } else if (byte < 0x20 || byte == 0x7F) {
+            constexpr std::string_view hex = "0123456789ABCDEF";
+            out << "\\u00" << hex[byte >> 4] << hex[byte & 0xF];
+        } else {
+            out << character;
+        }
+    }
+    return out << '"';
 }
 
 faultConfig

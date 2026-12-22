@@ -387,40 +387,47 @@ TEST_F(ForwardingEngineTest, SuppressesStatusMethodsAndPreservesOutputs) {
     struct statusCall {
         const char *method;
         std::function<nixl_status_t(nixlBackendEngine &)> invoke;
+        bool hasPeer = false;
     };
 
     const statusCall calls[] = {
         {"registerMem", [&](auto &engine) { return engine.registerMem(desc, DRAM_SEG, output); }},
-        {"connect", [](auto &engine) { return engine.connect("peer"); }},
+        {"connect", [](auto &engine) { return engine.connect("peer"); }, true},
         {"prepXfer",
-         [&](auto &engine) { return engine.prepXfer(NIXL_WRITE, local, remote, "peer", handle); }},
+         [&](auto &engine) { return engine.prepXfer(NIXL_WRITE, local, remote, "peer", handle); },
+         true},
         {"postXfer",
-         [&](auto &engine) { return engine.postXfer(NIXL_READ, local, remote, "peer", handle); }},
+         [&](auto &engine) { return engine.postXfer(NIXL_READ, local, remote, "peer", handle); },
+         true},
         {"checkXfer", [&](auto &engine) { return engine.checkXfer(handle); }},
         {"prepMemView", [&](auto &engine) { return engine.prepMemView(local, view); }},
         {"prepMemView", [&](auto &engine) { return engine.prepMemView(remote_view, view); }},
         {"getPublicData", [&](auto &engine) { return engine.getPublicData(output, data); }},
         {"getConnInfo", [&](auto &engine) { return engine.getConnInfo(data); }},
         {"loadRemoteConnInfo",
-         [](auto &engine) { return engine.loadRemoteConnInfo("peer", "connection"); }},
+         [](auto &engine) { return engine.loadRemoteConnInfo("peer", "connection"); },
+         true},
         {"loadRemoteMD",
-         [&](auto &engine) { return engine.loadRemoteMD(desc, DRAM_SEG, "peer", output); }},
+         [&](auto &engine) { return engine.loadRemoteMD(desc, DRAM_SEG, "peer", output); },
+         true},
         {"loadLocalMD", [&](auto &engine) { return engine.loadLocalMD(&metadata, output); }},
         {"getNotifs", [&](auto &engine) { return engine.getNotifs(notifications); }},
-        {"genNotif", [](auto &engine) { return engine.genNotif("peer", "message"); }},
+        {"genNotif", [](auto &engine) { return engine.genNotif("peer", "message"); }, true},
         {"queryMem", [&](auto &engine) { return engine.queryMem(registration, responses); }},
         {"estimateXferCost",
          [&](auto &engine) {
              return engine.estimateXferCost(
                  NIXL_WRITE, local, remote, "peer", handle, duration, margin, cost_method);
-         }},
+         },
+         true},
     };
     for (const auto &call : calls) {
         SCOPED_TRACE(call.method);
         const auto runtime =
             makeRuntime("[[fault_injection.rules]]\nid = 'suppress-call'\nmethod = '" +
                         std::string(call.method) +
-                        "'\ninject_on_occurrence = 1\nstatus = 'NIXL_ERR_BACKEND'\n");
+                        "'\ninject_on_occurrence = 1\nstatus = 'NIXL_ERR_BACKEND'\n" +
+                        (call.hasPeer ? "peer = 'peer'\n" : ""));
         // StrictMock rejects any genuine call; each route gets its own isolated rule.
         forwardingEngine wrapper(&params, makeEngine(), runtime);
         EXPECT_EQ(call.invoke(wrapper), NIXL_ERR_BACKEND);
@@ -462,7 +469,8 @@ TEST_F(ForwardingEngineTest, RunsCleanupOnlyForAnInjectedError) {
     const auto ruleFor = [this](const char *method, const char *status) {
         return makeRuntime("[[fault_injection.rules]]\nid = 'cleanup'\nmethod = '" +
                            std::string(method) + "'\ninject_on_occurrence = 1\nstatus = '" +
-                           status + "'\n");
+                           status + "'\n" +
+                           (std::string_view(method) == "disconnect" ? "peer = 'peer'\n" : ""));
     };
 
     for (const auto &call : calls) {
@@ -532,6 +540,7 @@ TEST_F(ForwardingEngineTest, SeedSelectsTheSameCallsForDelaysAndStatuses) {
 id = "sampled-write"
 method = "postXfer"
 operation = "NIXL_WRITE"
+peer = "peer"
 inject_on_occurrence = 1
 probability = 0.5
 )";
@@ -540,8 +549,9 @@ probability = 0.5
     constexpr auto method = nixl::fault::backend_method_t::POST_XFER;
     unsigned delayed = 0;
     for (unsigned call = 1; call <= 16; ++call) {
-        const auto error = errors->evaluate(method, NIXL_WRITE);
-        const auto delay = delays->evaluate(method, NIXL_WRITE);
+        EXPECT_EQ(delays->evaluate(method, NIXL_WRITE, "other").delayRule, nullptr);
+        const auto error = errors->evaluate(method, NIXL_WRITE, "peer");
+        const auto delay = delays->evaluate(method, NIXL_WRITE, "peer");
         EXPECT_FALSE(delay.status);
         EXPECT_EQ(delay.delayRule != nullptr, error.status.has_value());
         if (delay.delayRule) {
@@ -608,6 +618,7 @@ TEST_F(ForwardingEngineTest, LogsConfigurationAndInjectionWithStableIdentity) {
     const auto runtime = makeRuntime(R"([[fault_injection.rules]]
 id = 'quoted "rule"'
 method = "postXfer"
+peer = 'agent "A"'
 inject_on_occurrence = 1
 count = 2
 status = "NIXL_ERR_BACKEND"
@@ -639,9 +650,13 @@ delay_ms = 1
     absl::SetStderrThreshold(absl::LogSeverityAtLeast::kInfo);
     testing::internal::CaptureStderr();
     runtime->logConfiguration();
-    const auto first = runtime->evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
-    const auto second = runtime->evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
-    const auto third = runtime->evaluate(nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE);
+    const auto post = [&] {
+        return runtime->evaluate(
+            nixl::fault::backend_method_t::POST_XFER, NIXL_WRITE, "agent \"A\"");
+    };
+    const auto first = post();
+    const auto second = post();
+    const auto third = post();
     for (int call = 1; call <= 4; ++call) {
         EXPECT_EQ(wrapper.checkXfer(&posted), NIXL_IN_PROG);
     }
@@ -656,9 +671,11 @@ delay_ms = 1
     EXPECT_NE(log.find(" rule_count=4 seed="), std::string::npos);
     // Rule records use the configuration's key names and always name the repetition.
     EXPECT_NE(log.find("event=nixl_fault_rule"), std::string::npos);
-    EXPECT_NE(log.find("method=postXfer operation=any inject_on_occurrence=1 count=2 "
-                       "status=NIXL_ERR_BACKEND"),
-              std::string::npos);
+    EXPECT_NE(
+        log.find(
+            "peer=\"agent \\\"A\\\"\" method=postXfer operation=any inject_on_occurrence=1 count=2 "
+            "status=NIXL_ERR_BACKEND"),
+        std::string::npos);
     EXPECT_NE(log.find("method=genNotif operation=none inject_on_occurrence=1 probability=0.1 "
                        "status=NIXL_ERR_BACKEND"),
               std::string::npos);
@@ -699,6 +716,41 @@ delay_ms = 1
         "[fault_injection]\nschema_version = 1\nexperiment_id = 'injection-test'\n"
         "real_plugin_path = '/not-installed/libplugin_UCX.so'\n");
     EXPECT_NE(same.getDigest(), runtime->getConfig().getDigest());
+}
+
+TEST_F(ForwardingEngineTest, LogsTheCallPeerForARuleWithoutPeer) {
+    const auto runtime = makeRuntime(R"([[fault_injection.rules]]
+id = "slow-connect"
+method = "connect"
+inject_on_occurrence = 1
+delay_ms = 1
+)");
+    auto engine = makeEngine();
+    EXPECT_CALL(*engine, connect("B")).WillOnce(Return(NIXL_SUCCESS));
+    forwardingEngine wrapper(&params, std::move(engine), runtime);
+    const auto previous_min = absl::MinLogLevel();
+    const auto previous_stderr = absl::StderrThreshold();
+    absl::SetMinLogLevel(absl::LogSeverityAtLeast::kInfo);
+    absl::SetStderrThreshold(absl::LogSeverityAtLeast::kInfo);
+    testing::internal::CaptureStderr();
+    runtime->logConfiguration();
+    EXPECT_EQ(wrapper.connect("B"), NIXL_SUCCESS);
+    const auto log = testing::internal::GetCapturedStderr();
+    absl::SetMinLogLevel(previous_min);
+    absl::SetStderrThreshold(previous_stderr);
+
+    const auto record = [&log](std::string_view event) {
+        const auto start = log.find(event);
+        return start == std::string::npos ? std::string() :
+                                            log.substr(start, log.find('\n', start) - start);
+    };
+    // The rule record has no peer field.
+    EXPECT_NE(record("event=nixl_fault_rule").find("rule_id=\"slow-connect\" method=connect"),
+              std::string::npos);
+    EXPECT_NE(record("event=nixl_fault_injection").find("peer=\"B\" method=connect"),
+              std::string::npos);
+    EXPECT_NE(record("event=nixl_fault_delay_end").find("peer=\"B\" method=connect"),
+              std::string::npos);
 }
 
 } // namespace

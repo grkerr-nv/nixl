@@ -22,12 +22,14 @@
 #include <cstdlib>
 #include <fstream>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
 using nixl::fault::backend_method_t;
 using nixl::fault::faultConfig;
+using nixl::fault::tomlQuoted;
 
 namespace {
 
@@ -314,6 +316,58 @@ status = "NIXL_ERR_CANCELED"
                   "fault_injection.rules[1]: overlaps rule");
     expectInvalid(std::string(config_text) + wildcard + std::string(rule_text),
                   "fault_injection.rules[1]: overlaps rule");
+}
+
+TEST(faultConfigTest, RequiresANonemptyPeerAndADirectPeerArgument) {
+    const auto base = std::string(config_text) + std::string(rule_text);
+    for (const auto value : {"''", "42", "\"a\\nb\""}) {
+        expectInvalid(base + "peer = " + value, "rules[0].peer");
+    }
+    for (const auto method : {"checkXfer", "releaseReqH", "prepMemView"}) {
+        expectInvalid(std::string(config_text) +
+                          "[[fault_injection.rules]]\nid = 'test'\nmethod = '" + method +
+                          "'\npeer = 'A'\ninject_on_occurrence = 1\ndelay_ms = 1",
+                      "rules[0].peer: method has no peer argument");
+    }
+}
+
+TEST(faultConfigTest, QuotesAgentNamesSoTheyParseAsPeers) {
+    const auto quote = [](std::string_view value) {
+        std::ostringstream out;
+        out << tomlQuoted{value};
+        return out.str();
+    };
+    EXPECT_EQ(quote("a17f"), "\"a17f\"");
+    EXPECT_EQ(quote("q\"b\\a'\n\t\x01\x7f\xc3\xa9"),
+              std::string(R"("q\"b\\a'\u000A\u0009\u0001\u007F)") + "\xc3\xa9\"");
+
+    const auto base = std::string(config_text) + std::string(rule_text) + "peer = ";
+    const std::string name = "it's \"A\" \\ \xc3\xa9";
+    EXPECT_EQ(faultConfig::parse(base + quote(name)).getRules().front().peer, name);
+    // A name with a control character still fails loudly.
+    expectInvalid(base + quote("a\nb"), "rules[0].peer");
+}
+
+TEST(faultConfigTest, ChecksOverlapAcrossPeersAndOperations) {
+    const auto first_write = std::string(rule_text);
+    const auto first_a = first_write + "peer = 'A'\n";
+    const std::string second = R"([[fault_injection.rules]]
+id = "second"
+method = "postXfer"
+inject_on_occurrence = 2
+delay_ms = 1
+)";
+    const auto second_a = second + "peer = 'A'\n";
+    const auto config = std::string(config_text);
+    // Call 2 overall can be the first write to A, in either declaration order.
+    expectInvalid(config + first_a + second, "overlaps rule");
+    expectInvalid(config + second + first_a, "overlaps rule");
+    // Reading A then writing A hits both the first write and the second call to A.
+    expectInvalid(config + first_write + second_a, "overlaps rule");
+    // The first write overall must precede the second write to A.
+    const auto valid =
+        faultConfig::parse(config + first_write + second_a + "operation = 'NIXL_WRITE'");
+    EXPECT_EQ(valid.getRules().size(), 2U);
 }
 
 TEST(faultConfigTest, AllowsOperationOnlyOnMethodsWithAnOperationArgument) {

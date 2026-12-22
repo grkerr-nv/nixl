@@ -77,6 +77,34 @@ status = "NIXL_ERR_BACKEND"
     EXPECT_EQ(evaluator.evaluate(backend_method_t::POST_XFER, NIXL_WRITE), nullptr);
 }
 
+TEST(ruleEvaluatorTest, DistinctPeersHaveIndependentCounts) {
+    ruleEvaluator evaluator(makeConfig(R"(
+[[fault_injection.rules]]
+id = "upper"
+method = "connect"
+peer = "A"
+inject_on_occurrence = 1
+count = 2
+delay_ms = 1
+[[fault_injection.rules]]
+id = "lower"
+method = "connect"
+peer = "a"
+inject_on_occurrence = 1
+status = "NIXL_ERR_BACKEND"
+)"));
+    const auto connect = [&](std::string_view peer) {
+        const auto *rule = evaluator.evaluate(backend_method_t::CONNECT, std::nullopt, peer);
+        return rule ? rule->id : "";
+    };
+    EXPECT_EQ(connect("AA"), "");
+    EXPECT_EQ(connect("A"), "upper");
+    EXPECT_EQ(connect("a"), "lower");
+    EXPECT_EQ(connect("a"), "");
+    EXPECT_EQ(connect("A"), "upper");
+    EXPECT_EQ(connect("A"), "");
+}
+
 TEST(ruleEvaluatorTest, FiresAdjacentRangesAndSamplesTheOtherDirection) {
     ruleEvaluator evaluator(makeConfig(R"([[fault_injection.rules]]
 id = "burst"

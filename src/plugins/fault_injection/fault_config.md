@@ -62,15 +62,17 @@ that take none; `carriesOperation` says which, and the two must agree. A missing
 operation matches no rule and would report a clean run instead of the configured
 fault, so the pairing is asserted rather than defaulted.
 
-Each evaluator has independent counters. Only matching methods and operations
-advance them, and all matching rules advance even when another rule fires on the
-same call. An occurrence therefore counts the calls the caller made, not the calls
-the genuine backend ran: with two rules over the same calls, the earlier rule's
-injection still advances the later rule, which can reach its occurrence before the
-backend has run that many. Each occurrence belongs to one caller, even under
-contention. Pass a `uint64_t *` as the optional third argument to retrieve the
-actual occurrence when a rule fires. Returned rule pointers remain valid until
-the evaluator is destroyed.
+Each evaluator has independent counters. Only matching methods, operations, and
+peers advance them, and all matching rules advance even when another rule fires
+on the same call. An occurrence therefore counts the calls the caller made, not
+the calls the genuine backend ran: with two rules over the same calls, the
+earlier rule's injection still advances the later rule, which can reach its
+occurrence before the backend has run that many. Each occurrence belongs to one
+caller, even under contention. Pass the remote agent name as the optional third
+argument for calls that carry one, for example
+`evaluator.evaluate(method, NIXL_READ, peer)`. Pass a `uint64_t *` as the
+optional fourth argument to get the actual occurrence when a rule fires.
+Returned rule pointers remain valid until the evaluator is destroyed.
 
 Rules whose selectors overlap advance together, so every counter agrees on the
 order of concurrent calls. Sampling reads no shared state and takes no lock.
@@ -154,19 +156,36 @@ still depends on the order of calls.
 Set `inject_on_occurrence = 1` to start on the first matching call.
 Use only one of `count` or `probability`.
 
+### Peer matching
+
+The optional `peer` field matches one full, case-sensitive remote NIXL agent
+name. It must be a nonempty UTF-8 string without control characters. Omit it to
+count all peers together. Only calls matching both `operation` and `peer`
+advance the rule's counter or participate in sampling.
+
+Use `peer` with `connect`, `disconnect`, `prepXfer`, `postXfer`,
+`loadRemoteConnInfo`, `loadRemoteMD`, `genNotif`, or `estimateXferCost`. These
+methods receive the remote name directly. Other methods reject `peer`, including
+`checkXfer` and `releaseReqH`, which take opaque request handles. See the
+[live targeting example](README.md#targeting-a-peer).
+
 ### Overlap checks
 
 The parser rejects any pair of rules that could fire on the same call, regardless
-of declaration order. Different methods or opposite directions are independent.
+of declaration order. Different methods, opposite directions, or distinct
+explicit peers are independent.
 For identical selectors, the firing ranges must be disjoint. Calls 1–5 and 6–10
 are valid. A probability rule covers every occurrence from its start onward
 because any of those calls could trigger it.
 
-A rule without `operation` counts both directions. Its last eligible call must
-come before the first eligible call of a directional rule on the same method.
-For example, a read followed by a write is call 2 overall and write 1. The
-parser rejects rules targeting those two occurrences even if a particular run
-would contain only writes.
+A broader rule can count every call of a narrower rule. For example, all reads
+include the reads from A, and the second read overall can be the first read
+from A. The broader rule must finish before the narrower rule starts.
+
+Two rules can also share calls when neither contains the other. For example,
+all reads and all calls to A share the reads from A. Each counter can advance
+alone, so any two occurrences can fall on one read from A. The parser always
+rejects such a pair.
 
 ### Methods and statuses
 
