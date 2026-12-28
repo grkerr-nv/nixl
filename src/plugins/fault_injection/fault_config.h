@@ -24,10 +24,12 @@
 #include <cstdint>
 #include <filesystem>
 #include <iosfwd>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -54,7 +56,75 @@ enum class backend_method_t {
     GEN_NOTIF,
     QUERY_MEM,
     ESTIMATE_XFER_COST,
+    COUNT,
 };
+
+struct methodProperties {
+    backend_method_t method;
+    bool carriesOperation = false;
+    bool carriesPeer = false;
+    bool writesOutputOnSuccess = false;
+    bool releaseOnError = false;
+};
+
+inline constexpr std::pair<std::string_view, methodProperties> methods[] = {
+    {"registerMem", {.method = backend_method_t::REGISTER_MEM, .writesOutputOnSuccess = true}},
+    {"deregisterMem", {.method = backend_method_t::DEREGISTER_MEM, .releaseOnError = true}},
+    {"connect", {.method = backend_method_t::CONNECT, .carriesPeer = true}},
+    {"disconnect",
+     {.method = backend_method_t::DISCONNECT, .carriesPeer = true, .releaseOnError = true}},
+    {"unloadMD", {.method = backend_method_t::UNLOAD_MD, .releaseOnError = true}},
+    {"prepXfer",
+     {.method = backend_method_t::PREP_XFER,
+      .carriesOperation = true,
+      .carriesPeer = true,
+      .writesOutputOnSuccess = true}},
+    {"postXfer",
+     {.method = backend_method_t::POST_XFER,
+      .carriesOperation = true,
+      .carriesPeer = true,
+      .writesOutputOnSuccess = true}},
+    {"checkXfer", {.method = backend_method_t::CHECK_XFER}},
+    {"releaseReqH", {.method = backend_method_t::RELEASE_REQ_H}},
+    {"prepMemView", {.method = backend_method_t::PREP_MEM_VIEW, .writesOutputOnSuccess = true}},
+    {"getPublicData", {.method = backend_method_t::GET_PUBLIC_DATA, .writesOutputOnSuccess = true}},
+    {"getConnInfo", {.method = backend_method_t::GET_CONN_INFO, .writesOutputOnSuccess = true}},
+    {"loadRemoteConnInfo",
+     {.method = backend_method_t::LOAD_REMOTE_CONN_INFO, .carriesPeer = true}},
+    {"loadRemoteMD",
+     {.method = backend_method_t::LOAD_REMOTE_MD,
+      .carriesPeer = true,
+      .writesOutputOnSuccess = true}},
+    {"loadLocalMD", {.method = backend_method_t::LOAD_LOCAL_MD, .writesOutputOnSuccess = true}},
+    {"getNotifs", {.method = backend_method_t::GET_NOTIFS}},
+    {"genNotif", {.method = backend_method_t::GEN_NOTIF, .carriesPeer = true}},
+    {"queryMem", {.method = backend_method_t::QUERY_MEM, .writesOutputOnSuccess = true}},
+    {"estimateXferCost",
+     {.method = backend_method_t::ESTIMATE_XFER_COST,
+      .carriesOperation = true,
+      .carriesPeer = true,
+      .writesOutputOnSuccess = true}},
+};
+
+static_assert(
+    [] {
+        if (std::size(methods) != static_cast<size_t>(backend_method_t::COUNT)) {
+            return false;
+        }
+        for (size_t i = 0; i < std::size(methods); ++i) {
+            if (static_cast<size_t>(methods[i].second.method) != i) {
+                return false;
+            }
+        }
+        return true;
+    }(),
+    "List every backend method in enum order");
+
+[[nodiscard]] constexpr methodProperties
+properties(backend_method_t method) {
+    const auto index = static_cast<size_t>(method);
+    return index < std::size(methods) ? methods[index].second : methodProperties{.method = method};
+}
 
 /** Whether the method takes a transfer operation argument.
  *
@@ -62,8 +132,10 @@ enum class backend_method_t {
  * A rule may name an operation only for these methods, and a caller evaluating one must
  * supply the operation it was called with.
  */
-[[nodiscard]] bool
-carriesOperation(backend_method_t method);
+[[nodiscard]] constexpr bool
+carriesOperation(backend_method_t method) {
+    return properties(method).carriesOperation;
+}
 
 /** Whether this status reports a failure rather than a result. */
 [[nodiscard]] bool

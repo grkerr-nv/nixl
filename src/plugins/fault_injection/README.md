@@ -359,3 +359,6 @@ current virtual method, argument identity, representative statuses, outputs,
 opaque handles, initialization, and cleanup. Extend the wrapper and tests when
 the interface grows. A build check compares virtual method names and overload
 counts, including optional methods. C++ `override` checks enforce signatures.
+The `methods` table in `fault_config.h` defines each method's name, peer and
+operation arguments, output requirements, and cleanup policy. The compiler checks
+that each `forward` call supplies the selectors declared in the table.

@@ -41,12 +41,6 @@
 namespace nixl::fault {
 
 bool
-carriesOperation(backend_method_t method) {
-    return method == backend_method_t::PREP_XFER || method == backend_method_t::POST_XFER ||
-        method == backend_method_t::ESTIMATE_XFER_COST;
-}
-
-bool
 writesOutputOnSuccess(backend_method_t method) {
     // Classify by the method's own signature. The true arm is every method whose success
     // contract fills a non-const reference argument that core then reads, whether that is a
@@ -58,36 +52,12 @@ writesOutputOnSuccess(backend_method_t method) {
     // getNotifs is the deliberate exception, an output argument sitting in the false arm. Core
     // clears the list before every call, so a call that writes nothing reports no notifications
     // rather than stale ones, which makes an injected success a dropped-notification fault.
-    switch (method) {
-    case backend_method_t::REGISTER_MEM:
-    case backend_method_t::PREP_XFER:
-    case backend_method_t::POST_XFER:
-    case backend_method_t::PREP_MEM_VIEW:
-    case backend_method_t::GET_PUBLIC_DATA:
-    case backend_method_t::GET_CONN_INFO:
-    case backend_method_t::LOAD_REMOTE_MD:
-    case backend_method_t::LOAD_LOCAL_MD:
-    case backend_method_t::QUERY_MEM:
-    case backend_method_t::ESTIMATE_XFER_COST:
-        return true;
-    case backend_method_t::DEREGISTER_MEM:
-    case backend_method_t::CONNECT:
-    case backend_method_t::DISCONNECT:
-    case backend_method_t::UNLOAD_MD:
-    case backend_method_t::CHECK_XFER:
-    case backend_method_t::RELEASE_REQ_H:
-    case backend_method_t::LOAD_REMOTE_CONN_INFO:
-    case backend_method_t::GET_NOTIFS:
-    case backend_method_t::GEN_NOTIF:
-        return false;
-    }
-    return false;
+    return properties(method).writesOutputOnSuccess;
 }
 
 bool
 releaseOnError(backend_method_t method) {
-    return method == backend_method_t::DEREGISTER_MEM || method == backend_method_t::DISCONNECT ||
-        method == backend_method_t::UNLOAD_MD;
+    return properties(method).releaseOnError;
 }
 
 bool
@@ -117,36 +87,6 @@ isErrorStatus(nixl_status_t status) {
 }
 
 namespace {
-
-    bool
-    carriesPeer(backend_method_t method) {
-        return carriesOperation(method) || method == backend_method_t::CONNECT ||
-            method == backend_method_t::DISCONNECT ||
-            method == backend_method_t::LOAD_REMOTE_CONN_INFO ||
-            method == backend_method_t::LOAD_REMOTE_MD || method == backend_method_t::GEN_NOTIF;
-    }
-
-    constexpr std::pair<std::string_view, backend_method_t> methods[] = {
-        {"registerMem", backend_method_t::REGISTER_MEM},
-        {"deregisterMem", backend_method_t::DEREGISTER_MEM},
-        {"connect", backend_method_t::CONNECT},
-        {"disconnect", backend_method_t::DISCONNECT},
-        {"unloadMD", backend_method_t::UNLOAD_MD},
-        {"prepXfer", backend_method_t::PREP_XFER},
-        {"postXfer", backend_method_t::POST_XFER},
-        {"checkXfer", backend_method_t::CHECK_XFER},
-        {"releaseReqH", backend_method_t::RELEASE_REQ_H},
-        {"prepMemView", backend_method_t::PREP_MEM_VIEW},
-        {"getPublicData", backend_method_t::GET_PUBLIC_DATA},
-        {"getConnInfo", backend_method_t::GET_CONN_INFO},
-        {"loadRemoteConnInfo", backend_method_t::LOAD_REMOTE_CONN_INFO},
-        {"loadRemoteMD", backend_method_t::LOAD_REMOTE_MD},
-        {"loadLocalMD", backend_method_t::LOAD_LOCAL_MD},
-        {"getNotifs", backend_method_t::GET_NOTIFS},
-        {"genNotif", backend_method_t::GEN_NOTIF},
-        {"queryMem", backend_method_t::QUERY_MEM},
-        {"estimateXferCost", backend_method_t::ESTIMATE_XFER_COST},
-    };
 
     constexpr std::pair<std::string_view, nixl_status_t> statuses[] = {
         {"NIXL_SUCCESS", NIXL_SUCCESS},
@@ -196,7 +136,7 @@ namespace {
                                           "delay_ms"});
         faultRule rule;
         rule.id = fields.requiredString("id");
-        rule.method = fields.requiredSymbol("method", methods);
+        rule.method = fields.requiredSymbol("method", methods).method;
         if (fields.contains("status") == fields.contains("delay_ms")) {
             fields.rejectAndThrow("status", "specify exactly one of status and delay_ms");
         }
@@ -235,7 +175,7 @@ namespace {
             rule.operation = fields.requiredSymbol("operation", operations);
         }
         if (fields.contains("peer")) {
-            if (!carriesPeer(rule.method)) {
+            if (!properties(rule.method).carriesPeer) {
                 fields.rejectAndThrow("peer", "method has no peer argument");
             }
             rule.peer = fields.requiredString("peer");
@@ -365,7 +305,8 @@ namespace {
 
 std::string_view
 methodName(backend_method_t method) {
-    return symbolName(method, methods);
+    const auto index = static_cast<size_t>(method);
+    return index < std::size(methods) ? methods[index].first : "unknown";
 }
 
 std::string_view
