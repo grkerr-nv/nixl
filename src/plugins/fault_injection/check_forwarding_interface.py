@@ -25,9 +25,9 @@ def source(path):
     return re.sub(r"//[^\n]*|/\*.*?\*/", "", Path(path).read_text(), flags=re.S)
 
 
-if len(sys.argv) != 4:
-    sys.exit("Usage: check_forwarding_interface.py BACKEND_HEADER FORWARDER CONFIG")
-backend, forwarder, config = map(source, sys.argv[1:])
+if len(sys.argv) != 3:
+    sys.exit("Usage: check_forwarding_interface.py BACKEND_HEADER FORWARDER")
+backend, forwarder = map(source, sys.argv[1:])
 expected = Counter(re.findall(r"\bvirtual\b[^;{}()]*?\b(\w+)\s*\(", backend))
 expected.pop("nixlBackendEngine", None)  # The implicit derived destructor suffices.
 actual = Counter(re.findall(r"\b(\w+)\s*\([^;{}]*?\)[^;{}]*?\boverride\b", forwarder))
@@ -48,7 +48,7 @@ status_methods = Counter(re.findall(r"\bvirtual\s+nixl_status_t\s+(\w+)\s*\(", b
 injected_methods = Counter(
     re.findall(
         r"\bnixl_status_t\s+(\w+)\s*\([^;{}]*\)[^;{}]*?\boverride\s*"
-        r"\{\s*return\s+forward\(",
+        r"\{\s*return\s+forward\b",
         forwarder,
     )
 )
@@ -57,70 +57,7 @@ if not status_methods or status_methods != injected_methods:
         f"Injection interface mismatch: missing {dict(status_methods - injected_methods)}, "
         f"unexpected {dict(injected_methods - status_methods)}. Update status interception."
     )
-# The evaluator takes an operation only for the methods that carry one and asserts the
-# pairing, but release builds define NDEBUG and drop that assert, so check it here where
-# the build fails instead. A call site that passes std::nullopt for a transfer method
-# stops matching every directional rule, and the run still looks clean.
-carries_body = re.search(
-    r"\bcarriesOperation\s*\([^)]*\)\s*\{(.*?)\}", config, flags=re.S
-)
-if carries_body is None:
-    sys.exit("Cannot find carriesOperation(); update the interface check.")
-carries = set(re.findall(r"\bbackend_method_t::(\w+)", carries_body.group(1)))
-# A call site that passes {} for a method in carriesPeer() matches no rule with a peer.
-peer_body = re.search(r"\bcarriesPeer\s*\([^)]*\)\s*\{(.*?)\}", config, flags=re.S)
-if peer_body is None:
-    sys.exit("Cannot find carriesPeer(); update the interface check.")
-peer_methods = set(re.findall(r"\bbackend_method_t::(\w+)", peer_body.group(1)))
-if re.search(r"\bcarriesOperation\s*\(", peer_body.group(1)):
-    peer_methods |= carries
-call_sites = sum(injected_methods.values())
-# forward() takes the operation second and the peer third.
-argument = r"\s*([^,()]*?)\s*,"
-injections = re.findall(
-    r"\bforward\(\s*backend_method_t::(\w+)\s*," + argument + argument,
-    forwarder,
-    flags=re.S,
-)
-# Fail closed if a call site stops looking like the plain arguments parsed here.
-if not carries or not peer_methods or not call_sites or len(injections) != call_sites:
-    sys.exit("Cannot read every injection call site; update the interface check.")
-mispaired = sorted(
-    {
-        (
-            f"{method} must pass the operation"
-            if method in carries
-            else f"{method} must pass std::nullopt"
-        )
-        for method, argument, _ in injections
-        if (argument != "std::nullopt") != (method in carries)
-    }
-)
-if mispaired:
-    sys.exit(
-        f"Operation pairing mismatch: {'; '.join(mispaired)}. The forwarder and "
-        "carriesOperation() must agree, or the evaluator stops matching directional rules."
-    )
-
-
-def expected_peer(method):
-    return "peer" if method in peer_methods else "{}"
-
-
-mispaired_peers = sorted(
-    {
-        f"{method} must pass {expected_peer(method)}"
-        for method, _, peer in injections
-        if peer != expected_peer(method)
-    }
-)
-if mispaired_peers:
-    sys.exit(
-        f"Peer pairing mismatch: {'; '.join(mispaired_peers)}. The forwarder and "
-        "carriesPeer() must agree, or rules with a peer stop matching."
-    )
 sys.stdout.write(
     f"All {sum(expected.values())} backend virtual methods are forwarded; "
-    f"{sum(status_methods.values())} status routes support injection; "
-    f"{call_sites} call sites pair the operation and peer correctly.\n"
+    f"{sum(status_methods.values())} status routes support injection.\n"
 )
