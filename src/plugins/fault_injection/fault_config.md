@@ -66,17 +66,17 @@ advance them, and all matching rules advance even when another rule fires on the
 same call. An occurrence therefore counts the calls the caller made, not the calls
 the genuine backend ran: with two rules over the same calls, the earlier rule's
 injection still advances the later rule, which can reach its occurrence before the
-backend has run that many. Concurrent calls are safe: exactly one caller takes a rule to its
-configured occurrence and receives it. Returned rule pointers remain valid until
+backend has run that many. Each occurrence belongs to one caller, even under
+contention. Pass a `uint64_t *` as the optional third argument to retrieve the
+actual occurrence when a rule fires. Returned rule pointers remain valid until
 the evaluator is destroyed.
 
 Rules whose selectors overlap advance together, so every counter agrees on the
-order of concurrent calls. Independent selectors retain atomic one-shot counters.
+order of concurrent calls. Sampling reads no shared state and takes no lock.
 
 Counters live in the evaluator, so a second evaluator over the same configuration
 restarts them. The proxy constructs one per loaded plugin and shares it with every
-backend engine; one per engine would inject each rule once per engine instead of
-once per run.
+backend engine. Creating a new engine leaves the counters unchanged.
 
 ## Schema
 
@@ -94,7 +94,9 @@ inject_on_occurrence = 1
 status = "NIXL_ERR_BACKEND"
 ```
 
-`schema_version`, `experiment_id`, and `real_plugin_path` are required.
+`schema_version`, `experiment_id`, and `real_plugin_path` are required. The
+optional `seed` fixes which occurrences probability rules select; see
+[repeated faults](#repeated-faults).
 `schema_version` must be integer `1`. IDs and paths must be nonempty and free of
 control characters, which would corrupt error messages and logs.
 `real_plugin_path` must be absolute and name a file, not a directory; the loader
@@ -117,23 +119,50 @@ status = "NIXL_ERR_BACKEND"
 The evaluator selects this rule on the second `postXfer` call. For example, a read
 followed by a write selects it on the write.
 
-The parser rejects rules that could fire on the same call. Two rules on the same
-method are accepted when they name different directions, when they name the same
-direction, or both omit it, with different occurrences, or when the rule omitting
-`operation` has the lower occurrence.
+### Repeated faults
 
-That last case is asymmetric. A rule without an `operation` counts both
-directions, so its occurrence can arrive at a directional rule's earlier one: a
-read then a write is occurrence 2 for an any-direction rule and occurrence 1 for
-a write-only rule. An any-direction rule at occurrence 1 beside a write-only rule
-at occurrence 2 is accepted; swap the numbers and it is rejected, in whichever
-order they are declared. The check cannot know the workload, so it also rejects
-pairs that a write-only run would never bring together.
+`inject_on_occurrence` is the first eligible matching call. The default rule
+fires once. To repeat it, add one of the following settings to the rule.
 
-Each rule targets exactly one occurrence. Schema version 1 cannot express
-repeated, counted, or probabilistic injection, or selectors beyond `method` and
-`operation`. A later schema may add them as optional rule keys, which this parser
-rejects as unknown today.
+| Setting | Effect with `inject_on_occurrence = 2` |
+| --- | --- |
+| `count = 3` | Inject on calls 2, 3, and 4, then stop. |
+| `probability = 1.0` | Inject on every call from call 2 onward. |
+| `probability = 0.25` | Give each call from call 2 onward an independent 25% chance of injection. |
+
+`count` must be a positive integer. `probability` must be a number greater than
+zero and at most one. Sampling continues after a miss or a hit.
+
+Each sampling decision depends only on the seed, the rule `id`, and the
+occurrence number, using [SplitMix64](lib/README.md). Thread timing and calls
+to other rules cannot change which occurrences a seed selects. Adding,
+removing, or reordering other rules leaves a rule's selections unchanged;
+renaming the rule changes them.
+
+Set `seed = 42` in `[fault_injection]` to fix the selections. The seed must be a
+non-negative integer. Without it, each evaluator draws a seed when a rule
+samples. The `nixl_fault_config` record logs the seed in use, so configuring
+that value replays the same occurrences. Which call becomes a given occurrence
+still depends on the order of calls.
+
+Set `inject_on_occurrence = 1` to start on the first matching call.
+Use only one of `count` or `probability`.
+
+### Overlap checks
+
+The parser rejects any pair of rules that could fire on the same call, regardless
+of declaration order. Different methods or opposite directions are independent.
+For identical selectors, the firing ranges must be disjoint. Calls 1–5 and 6–10
+are valid. A probability rule covers every occurrence from its start onward
+because any of those calls could trigger it.
+
+A rule without `operation` counts both directions. Its last eligible call must
+come before the first eligible call of a directional rule on the same method.
+For example, a read followed by a write is call 2 overall and write 1. The
+parser rejects rules targeting those two occurrences even if a particular run
+would contain only writes.
+
+### Methods and statuses
 
 `method` names a status-returning `nixlBackendEngine` virtual method:
 
@@ -179,11 +208,13 @@ are rejected until their schema is defined.
 
 The proxy evaluates these rules before each status-returning backend call. When
 a rule fires, it logs the injection and returns that status without invoking the
-genuine backend. Cleanup is the exception: an injected error on `deregisterMem`,
-`disconnect`, `unloadMD`, or `releaseReqH` runs the genuine call first, because
-core releases its own handle either way and nothing would ask the backend a
-second time, so suppressing it would strand the resource. A non-error status on
-those still suppresses the call, injecting cleanup claimed but not performed.
+genuine backend. For `releaseReqH`, this preserves the request so core can retry
+after a release error. A rule that keeps failing `releaseReqH` leaves the
+genuine request unreleased, as a backend that never releases it would.
+An injected error on `deregisterMem`, `disconnect`, or `unloadMD` runs the genuine
+call first because core drops its handle even on error. Suppressing those calls
+would strand the resource. A non-error status on those still suppresses the call,
+injecting cleanup claimed but not performed.
 Non-status methods always forward. Output arguments remain unchanged on
 suppressed calls, which is why the status vocabulary above is narrowed for the
 methods that owe one; request-handle corruption is not implemented.

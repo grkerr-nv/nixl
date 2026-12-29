@@ -77,6 +77,88 @@ status = "NIXL_ERR_BACKEND"
     EXPECT_EQ(evaluator.evaluate(backend_method_t::POST_XFER, NIXL_WRITE), nullptr);
 }
 
+TEST(ruleEvaluatorTest, FiresAdjacentRangesAndSamplesTheOtherDirection) {
+    ruleEvaluator evaluator(makeConfig(R"([[fault_injection.rules]]
+id = "burst"
+method = "postXfer"
+operation = "NIXL_READ"
+inject_on_occurrence = 2
+count = 2
+status = "NIXL_ERR_BACKEND"
+[[fault_injection.rules]]
+id = "sustained"
+method = "postXfer"
+operation = "NIXL_READ"
+inject_on_occurrence = 4
+probability = 1.0
+status = "NIXL_ERR_CANCELED"
+[[fault_injection.rules]]
+id = "intermittent"
+method = "postXfer"
+operation = "NIXL_WRITE"
+inject_on_occurrence = 1
+probability = 0.5
+status = "NIXL_ERR_BACKEND"
+)"));
+    constexpr auto method = backend_method_t::POST_XFER;
+    EXPECT_EQ(evaluator.evaluate(method, NIXL_READ), nullptr);
+    unsigned injections = 0;
+    for (unsigned i = 0; i < 256; ++i) {
+        if (evaluator.evaluate(method, NIXL_WRITE)) {
+            ++injections;
+        }
+    }
+    EXPECT_GT(injections, 1U);
+    EXPECT_LT(injections, 256U);
+    for (const auto *id : {"burst", "burst", "sustained", "sustained"}) {
+        const auto *rule = evaluator.evaluate(method, NIXL_READ);
+        ASSERT_NE(rule, nullptr);
+        EXPECT_EQ(rule->id, id);
+    }
+}
+
+TEST(ruleEvaluatorTest, SeedFixesSampledOccurrences) {
+    const std::string write_rule = R"([[fault_injection.rules]]
+id = "sampled-write"
+method = "postXfer"
+operation = "NIXL_WRITE"
+inject_on_occurrence = 1
+probability = 0.5
+status = "NIXL_ERR_BACKEND"
+)";
+    const std::string check_rule = R"([[fault_injection.rules]]
+id = "sampled-check"
+method = "checkXfer"
+inject_on_occurrence = 1
+probability = 0.5
+status = "NIXL_ERR_BACKEND"
+)";
+    const auto writes_fired = [](ruleEvaluator &evaluator, bool interleave_checks) {
+        std::vector<bool> fired;
+        for (int call = 0; call < 64; ++call) {
+            if (interleave_checks) {
+                static_cast<void>(evaluator.evaluate(backend_method_t::CHECK_XFER, std::nullopt));
+            }
+            fired.push_back(evaluator.evaluate(backend_method_t::POST_XFER, NIXL_WRITE));
+        }
+        return fired;
+    };
+    ruleEvaluator alone(makeConfig("seed = 7\n" + write_rule));
+    const auto expected = writes_fired(alone, false);
+    // Another sampled rule, declared first and called in between, changes nothing here.
+    ruleEvaluator busy(makeConfig("seed = 7\n" + check_rule + write_rule));
+    EXPECT_EQ(writes_fired(busy, true), expected);
+    ruleEvaluator reseeded(makeConfig("seed = 8\n" + write_rule));
+    EXPECT_NE(writes_fired(reseeded, false), expected);
+
+    // A drawn seed, once configured, replays the run.
+    ruleEvaluator drawn(makeConfig(write_rule));
+    ASSERT_TRUE(drawn.getSeed());
+    ruleEvaluator replay(
+        makeConfig("seed = " + std::to_string(*drawn.getSeed()) + "\n" + write_rule));
+    EXPECT_EQ(writes_fired(replay, false), writes_fired(drawn, false));
+}
+
 TEST(ruleEvaluatorTest, CountsCallsMadeRatherThanCallsForwarded) {
     ruleEvaluator evaluator(makeConfig(R"([[fault_injection.rules]]
 id = "first-write"
@@ -159,13 +241,15 @@ status = "NIXL_ERR_BACKEND"
     EXPECT_EQ(rule->id, "second-write");
 }
 
-TEST(ruleEvaluatorTest, ConcurrentMatchingCallsFireEachRuleExactlyOnce) {
+TEST(ruleEvaluatorTest, ConcurrentMatchingCallsRespectInjectionCounts) {
     // Eight threads share one evaluator and make 256 calls per method. Check that
-    // connect occurrence 17 and disconnect occurrence 31 each select a rule exactly
-    // once under contention, and that later calls leave both rules spent.
+    // connect occurrence 17 fires once and disconnect occurrences 31 through 50
+    // fire exactly twenty times under contention, leaving both rules spent.
+    // Seeded genNotif sampling selects the same occurrences as a sequential run.
     constexpr int thread_count = 8;
     constexpr int calls_per_method_per_thread = 32;
-    ruleEvaluator evaluator(makeConfig(R"([[fault_injection.rules]]
+    const auto config = makeConfig(R"(seed = 3
+[[fault_injection.rules]]
 id = "seventeenth-connect"
 method = "connect"
 inject_on_occurrence = 17
@@ -174,9 +258,17 @@ status = "NIXL_ERR_BACKEND"
 id = "thirty-first-disconnect"
 method = "disconnect"
 inject_on_occurrence = 31
+count = 20
 status = "NIXL_ERR_REMOTE_DISCONNECT"
-)"));
-    std::atomic<unsigned> connections{0}, disconnections{0};
+[[fault_injection.rules]]
+id = "sampled-notification"
+method = "genNotif"
+inject_on_occurrence = 1
+probability = 0.5
+status = "NIXL_ERR_BACKEND"
+)");
+    ruleEvaluator evaluator(config);
+    std::atomic<unsigned> connections{0}, disconnections{0}, notifications{0};
     std::barrier start(thread_count);
     std::vector<std::jthread> workers;
     workers.reserve(thread_count);
@@ -190,6 +282,9 @@ status = "NIXL_ERR_REMOTE_DISCONNECT"
                 if (evaluator.evaluate(backend_method_t::DISCONNECT, std::nullopt)) {
                     disconnections.fetch_add(1, std::memory_order_relaxed);
                 }
+                if (evaluator.evaluate(backend_method_t::GEN_NOTIF, std::nullopt)) {
+                    notifications.fetch_add(1, std::memory_order_relaxed);
+                }
             }
         });
     }
@@ -197,7 +292,15 @@ status = "NIXL_ERR_REMOTE_DISCONNECT"
         worker.join();
     }
     EXPECT_EQ(connections.load(), 1U);
-    EXPECT_EQ(disconnections.load(), 1U);
+    EXPECT_EQ(disconnections.load(), 20U);
+    ruleEvaluator sequential(config);
+    unsigned sequential_notifications = 0;
+    for (int call = 0; call < thread_count * calls_per_method_per_thread; ++call) {
+        if (sequential.evaluate(backend_method_t::GEN_NOTIF, std::nullopt)) {
+            ++sequential_notifications;
+        }
+    }
+    EXPECT_EQ(notifications.load(), sequential_notifications);
     EXPECT_EQ(evaluator.evaluate(backend_method_t::CONNECT, std::nullopt), nullptr);
     EXPECT_EQ(evaluator.evaluate(backend_method_t::DISCONNECT, std::nullopt), nullptr);
 }

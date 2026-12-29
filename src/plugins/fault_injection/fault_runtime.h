@@ -32,19 +32,17 @@ public:
         return config_;
     }
 
-    /** Select and log one injected result, or return nullopt to forward normally. */
+    /** Select one injected result and log an nixl_fault_injection record, or return
+     * nullopt to forward normally.
+     */
     [[nodiscard]] std::optional<nixl_status_t>
     evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation);
 
+    /** Log the nixl_fault_config record and one nixl_fault_rule record per rule. */
     void
     logConfiguration() const;
 
 private:
-    void
-    logRule(const char *event,
-            const faultRule &rule,
-            std::optional<nixl_xfer_op_t> operation) const;
-
     const faultConfig config_;
     ruleEvaluator evaluator_;
 };

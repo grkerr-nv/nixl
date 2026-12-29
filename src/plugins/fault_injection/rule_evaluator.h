@@ -32,11 +32,11 @@ namespace nixl::fault {
 /** Owns validated rules and independent occurrence counters.
  *
  * Construct exactly one per loaded proxy plugin, beside the genuine plugin it wraps, and
- * hand backend engines a reference to it. The one-shot guarantee is a property of this
+ * hand backend engines a reference to it. The one-shot guarantee for default rules belongs to this
  * object: a second evaluator over the same configuration restarts every count, so an
- * evaluator per engine would inject each rule once per engine instead of once per run.
+ * evaluator per engine would start each rule once per engine instead of once per run.
  *
- * Concurrent calls share those counters; each rule fires at most once.
+ * Concurrent calls share those counters; each occurrence belongs to one caller.
  */
 class ruleEvaluator {
 public:
@@ -57,26 +57,39 @@ public:
      * missing operation silently matches no rule.
      * Every matching rule advances, including when another rule fires on this call, so an
      * occurrence counts calls made rather than calls the genuine backend ran.
+     * On injection, occurrence receives the matching call number if supplied.
      * The returned rule is immutable and remains valid until this evaluator is destroyed.
      */
     [[nodiscard]] const faultRule *
-    evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation);
+    evaluate(backend_method_t method,
+             std::optional<nixl_xfer_op_t> operation,
+             uint64_t *occurrence = nullptr);
+
+    /** The configured or drawn sampling seed, or nullopt when no rule samples. */
+    [[nodiscard]] std::optional<uint64_t>
+    getSeed() const {
+        return seed_;
+    }
 
 private:
     struct ruleState {
-        ruleState(faultRule definition, uint64_t count)
+        ruleState(faultRule definition, uint64_t count, uint64_t sample_stream)
             : rule(std::move(definition)),
-              remaining(count) {}
+              remaining(count),
+              stream(sample_stream) {}
 
         // An atomic member leaves ruleState uncopyable, which std::vector needs for
         // growth. Construction is single threaded, so moving the counter's value is safe.
         ruleState(ruleState &&other) noexcept
             : rule(std::move(other.rule)),
-              remaining(other.remaining.load(std::memory_order_relaxed)) {}
+              remaining(other.remaining.load(std::memory_order_relaxed)),
+              stream(other.stream) {}
 
         faultRule rule;
-        // Counts down to zero once; the thread that claims the last decrement fires.
+        // Counts down from the last eligible occurrence. Zero means spent.
         std::atomic<uint64_t> remaining;
+        // Derived from the seed and rule ID; only sampling rules use it.
+        uint64_t stream;
     };
 
     std::vector<ruleState> rules_;
@@ -87,6 +100,7 @@ private:
     // mutex ever becomes a performance bottleneck, use an std::array<std::mutex, N>
     // indexed by method instead.
     std::mutex orderingMutex_;
+    std::optional<uint64_t> seed_;
 };
 
 } // namespace nixl::fault
