@@ -80,6 +80,14 @@ public:
     [[nodiscard]] uint64_t
     positiveInteger(std::string_view key) const;
 
+    /** An omitted flag defaults to false. Reject non-boolean values. */
+    [[nodiscard]] bool
+    optionalFlag(std::string_view key) const;
+
+    /** Accept a numeric probability in (0, 1], including integer 1. */
+    [[nodiscard]] double
+    probability(std::string_view key) const;
+
     /** Map a required string field onto one of symbols, reporting the accepted names. */
     template<typename valueType, size_t size>
     [[nodiscard]] valueType

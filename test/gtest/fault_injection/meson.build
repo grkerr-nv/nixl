@@ -37,6 +37,7 @@ plugin_loader_test = executable('plugin_loader_test',
     'plugin_loader_test.cpp',
     'fault_config_test.cpp',
     'rule_evaluator_test.cpp',
+    'splitmix64_test.cpp',
     'table_scope_test.cpp',
     link_args: ['-Wl,--wrap=dlerror'],
     cpp_args: [

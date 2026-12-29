@@ -17,19 +17,48 @@
 
 #include "rule_evaluator.h"
 #include "common/nixl_log.h"
+#include "lib/splitmix64.h"
+
+#include <absl/crc/crc32c.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <iomanip>
+#include <limits>
+#include <random>
 
 namespace nixl::fault {
 namespace {
 
+    // std::random_device gives 32 bits per call. Join two calls into 64 bits, then clear the
+    // sign bit so a logged seed is a valid TOML integer and can be configured to replay a run.
+    uint64_t
+    drawSeed() {
+        std::random_device device;
+        // Widen before shifting: shifting a 32-bit value by 32 is undefined.
+        const uint64_t upper_bits = device();
+        return ((upper_bits << 32) | device()) &
+            static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+    }
+
+    // Seed each rule's SplitMix64 sequence from its ID, so a rule's samples stay the same
+    // when other rules are added, removed, or reordered.
+    uint64_t
+    sampleStream(uint64_t seed, const faultRule &rule) {
+        return splitmix64::mix(seed ^ static_cast<uint32_t>(absl::ComputeCrc32c(rule.id)));
+    }
+
+    // Decide occurrence n from output n of the rule's sequence alone, so thread timing and
+    // calls to other rules cannot change which occurrences a seed selects.
+    bool
+    sampleOccurrence(uint64_t stream, uint64_t occurrence, double probability) {
+        return splitmix64::toUnitInterval(splitmix64::output(stream, occurrence)) < probability;
+    }
+
     // Decrement unless the counter already reached zero, and report the value it held
-    // beforehand. Only the caller that sees 1 took the counter to zero, so only that caller
-    // fires the rule.
+    // beforehand. Only the caller that sees 1 takes the final eligible occurrence.
     uint64_t
     claimOccurrence(std::atomic<uint64_t> &remaining) {
         uint64_t current = remaining.load(std::memory_order_relaxed);
@@ -58,8 +87,12 @@ namespace {
 } // namespace
 
 ruleEvaluator::ruleEvaluator(const faultConfig &config) {
-    rules_.reserve(config.getRules().size());
-    for (const auto &rule : config.getRules()) {
+    const auto &rules = config.getRules();
+    if (std::any_of(rules.begin(), rules.end(), [](const auto &rule) { return rule.samples(); })) {
+        seed_ = config.getSeed() ? *config.getSeed() : drawSeed();
+    }
+    rules_.reserve(rules.size());
+    for (const auto &rule : rules) {
         // Different firing occurrences can still count the same backend calls.
         const bool shares_matching_calls =
             std::any_of(rules_.begin(), rules_.end(), [&rule](const auto &existing_state) {
@@ -73,12 +106,15 @@ ruleEvaluator::ruleEvaluator(const faultConfig &config) {
                 serializedMethods_.end()) {
             serializedMethods_.push_back(rule.method);
         }
-        rules_.emplace_back(rule, rule.injectOnOccurrence);
+        rules_.emplace_back(
+            rule, rule.lastOccurrence(), rule.samples() ? sampleStream(*seed_, rule) : 0);
     }
 }
 
 const faultRule *
-ruleEvaluator::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> operation) {
+ruleEvaluator::evaluate(backend_method_t method,
+                        std::optional<nixl_xfer_op_t> operation,
+                        uint64_t *occurrence) {
     // A method and operation that disagree match no directional rule, so those rules never
     // fire and the run still looks clean. The parser holds rule definitions to the same
     // pairing, so only a forwarder call site can break it.
@@ -89,7 +125,7 @@ ruleEvaluator::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> o
     // interleave so that one counter ranks them A then B while another ranks them B then A.
     // The call that comes first on both then claims two rules, and only one status can be
     // returned, so the other rule's counter reaches zero without its status ever reaching a
-    // caller. These rules are one-shot, so it is gone: the run quietly injects one fault fewer
+    // caller. For one-shot rules that fault is gone: the run quietly injects one fault fewer
     // than the configuration asked for, with nothing to show it happened.
     std::unique_lock lock(orderingMutex_, std::defer_lock);
     if (std::find(serializedMethods_.begin(), serializedMethods_.end(), method) !=
@@ -111,11 +147,21 @@ ruleEvaluator::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> o
         if (!matchesCall(rule_state.rule, method, operation)) {
             continue;
         }
-        if (claimOccurrence(rule_state.remaining) == 1) {
+        const auto remaining = claimOccurrence(rule_state.remaining);
+        if (remaining == 0) {
+            continue;
+        }
+        const auto &rule = rule_state.rule;
+        const auto current = rule.lastOccurrence() - remaining + 1;
+        if (current >= rule.injectOnOccurrence) {
+            if (rule.samples() &&
+                !sampleOccurrence(rule_state.stream, current, *rule.probability)) {
+                continue;
+            }
             // The parser rejects rules that can fire on the same call, so at most one
-            // reaches zero here. A future selector that overlapReason does not know about
-            // would break that, and the rule left behind is already spent, so it never
-            // fires at all. Say so before taking the later one, because release builds
+            // claims this call. A future selector that overlapReason does not know about
+            // would break that, and the first rule would lose this occurrence forever.
+            // Say so before taking the later one, because release builds
             // define NDEBUG and lose the assert that would otherwise stop here.
             if (firing != nullptr) {
                 NIXL_WARN << "event=nixl_fault_double_claim dropped_rule_id="
@@ -125,7 +171,10 @@ ruleEvaluator::evaluate(backend_method_t method, std::optional<nixl_xfer_op_t> o
                           << " - one call claimed two rules and only one status is returned";
             }
             assert(firing == nullptr);
-            firing = &rule_state.rule;
+            firing = &rule;
+            if (occurrence) {
+                *occurrence = current;
+            }
         }
     }
     return firing;
