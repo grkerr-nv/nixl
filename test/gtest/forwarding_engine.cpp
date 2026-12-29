@@ -16,6 +16,7 @@
  */
 #include "../../src/plugins/fault_injection/forwarding_engine.h"
 #include "mocks/gmock_engine.h"
+#include "backend_xfer_descs.h"
 
 #include <absl/log/globals.h>
 #include <functional>
@@ -37,7 +38,18 @@ namespace {
 class ForwardingMock : public mocks::GMockBackendEngine {
 public:
     using mocks::GMockBackendEngine::GMockBackendEngine;
+    using mocks::GMockBackendEngine::gmock_prepXfer;
+    using mocks::GMockBackendEngine::prepXfer;
     using nixlBackendEngine::setInitParam;
+
+    MOCK_METHOD(nixlXferPrepResult,
+                prepXfer,
+                (nixl_xfer_op_t operation,
+                 const nixlXferDescs &descs,
+                 const std::string &peer,
+                 nixlBackendReqH *&handle,
+                 const nixl_opt_b_args_t *args),
+                (const, override));
 
     ~ForwardingMock() override {
         if (destructions) {
@@ -115,7 +127,8 @@ TEST_F(ForwardingEngineTest, ForwardsCapabilities) {
 TEST_F(ForwardingEngineTest, PreservesCapabilityFlagsThroughBasePointer) {
     const auto capabilities = nixl_backend_capability_t::REMOTE |
         nixl_backend_capability_t::TRACE_CONTEXT | nixl_backend_capability_t::XFER_CANCEL |
-        nixl_backend_capability_t::TRANSFORM;
+        nixl_backend_capability_t::TRANSFORM | nixl_backend_capability_t::NOTIF_CALLBACK |
+        nixl_backend_capability_t::COMPLETION | nixl_backend_capability_t::PREP_RAW_DESCS;
     engine_ptr_t engine(new Mock(&params, capabilities), engineDeleter::forOwnedEngine());
     forwardingEngine wrapper(&params, std::move(engine));
     const nixlBackendEngine &base = wrapper;
@@ -123,6 +136,9 @@ TEST_F(ForwardingEngineTest, PreservesCapabilityFlagsThroughBasePointer) {
     EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::TRACE_CONTEXT));
     EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::XFER_CANCEL));
     EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::TRANSFORM));
+    EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::NOTIF_CALLBACK));
+    EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::COMPLETION));
+    EXPECT_TRUE(base.supportsCapability(nixl_backend_capability_t::PREP_RAW_DESCS));
     EXPECT_FALSE(base.supportsCapability(nixl_backend_capability_t::LOCAL));
     EXPECT_FALSE(base.supportsCapability(nixl_backend_capability_t::NOTIF));
 }
@@ -289,6 +305,35 @@ TEST_F(ForwardingEngineTest, PreservesTransferHandlesAndOptionalArguments) {
     EXPECT_EQ(base.checkXfer(handle), status);
     base.cancelXfer(handle);
     EXPECT_EQ(base.releaseReqH(handle), status);
+}
+
+TEST_F(ForwardingEngineTest, PreservesRawTransferResultAndInjectsBeforeForwarding) {
+    auto engine = makeEngine();
+    const nixl_meta_stride_dlist_t local(DRAM_SEG), remote(DRAM_SEG);
+    const nixlXferDescs descs(nixlIndexDescs(local, remote, {}, {}, false));
+    const std::string peer = "peer";
+    nixl_opt_b_args_t args;
+    nixlBackendReqH request;
+    nixlBackendReqH *handle = nullptr;
+    const auto runtime =
+        makeRuntime("[[fault_injection.rules]]\nid = 'raw-prep'\nmethod = 'prepXfer'\n"
+                    "operation = 'NIXL_WRITE'\npeer = 'peer'\ninject_on_occurrence = 1\n"
+                    "status = 'NIXL_ERR_BACKEND'\n");
+    EXPECT_CALL(*engine, prepXfer(NIXL_WRITE, Ref(descs), Ref(peer), Ref(handle), &args))
+        .WillOnce(
+            DoAll(SetArgReferee<3>(&request), Return(nixlXferPrepResult{NIXL_SUCCESS, 2, 64})));
+    forwardingEngine wrapper(&params, std::move(engine), runtime);
+    const nixlBackendEngine &base = wrapper;
+    const auto injected = base.prepXfer(NIXL_WRITE, descs, peer, handle, &args);
+    EXPECT_EQ(injected.status, NIXL_ERR_BACKEND);
+    EXPECT_EQ(injected.descCount, 0U);
+    EXPECT_EQ(injected.totalBytes, 0U);
+    EXPECT_EQ(handle, nullptr);
+    const auto forwarded = base.prepXfer(NIXL_WRITE, descs, peer, handle, &args);
+    EXPECT_EQ(forwarded.status, NIXL_SUCCESS);
+    EXPECT_EQ(forwarded.descCount, 2U);
+    EXPECT_EQ(forwarded.totalBytes, 64U);
+    EXPECT_EQ(handle, &request);
 }
 
 TEST_F(ForwardingEngineTest, PreservesOptionalMethodOutputs) {

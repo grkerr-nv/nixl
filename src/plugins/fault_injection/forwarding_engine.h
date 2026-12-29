@@ -119,6 +119,20 @@ public:
         });
     }
 
+    nixlXferPrepResult
+    prepXfer(nixl_xfer_op_t operation,
+             const nixlXferDescs &descs,
+             const std::string &peer,
+             nixlBackendReqH *&handle,
+             const nixl_opt_b_args_t *args = nullptr) const override {
+        nixlXferPrepResult result{};
+        result.status = forward<backend_method_t::PREP_XFER>(operation, peer, [&] {
+            result = engine_->prepXfer(operation, descs, peer, handle, args);
+            return result.status;
+        });
+        return result;
+    }
+
     nixl_status_t
     postXfer(const nixl_xfer_op_t &operation,
              const nixl_meta_dlist_t &local,
@@ -245,7 +259,10 @@ private:
                                           nixl_backend_capability_t::NOTIF,
                                           nixl_backend_capability_t::TRACE_CONTEXT,
                                           nixl_backend_capability_t::XFER_CANCEL,
-                                          nixl_backend_capability_t::TRANSFORM}) {
+                                          nixl_backend_capability_t::TRANSFORM,
+                                          nixl_backend_capability_t::NOTIF_CALLBACK,
+                                          nixl_backend_capability_t::COMPLETION,
+                                          nixl_backend_capability_t::PREP_RAW_DESCS}) {
                 if (engine->supportsCapability(capability)) {
                     capabilities = capabilities | capability;
                 }
